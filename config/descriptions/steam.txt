@@ -1,0 +1,24 @@
+{Fast Delivery|Quick Delivery|Rapid Delivery}: {3-15 Minutes After Purchase|Within 3-15 Minutes After Purchase|3 to 15 Minutes After Purchase} ({Max 6 hours if i offline|Up to 6 hours if i offline|Maximum 6 hours if i offline})
+
+{Please read the full description before buying.|Please read the full description before purchase.|Make sure to read the full description before buying.}
+
+{What you'll receive after payment:|What you will receive after payment:|After payment, you will receive:}
+- {Steam account login|Steam account credentials} ({username & password|login and password})
+- {Email account login|Email account credentials} ({username & password|login and password})
+- {Direct mailbox link|Mailbox direct link|Direct link to the mailbox} ({included in the order notes|provided in the order notes|included with the order notes})
+- {Option to change the email address to one of your own|Ability to change the email address to your own|Option to replace the email address with your own}
+
+-----
+{What You CAN Do After Receiving the Account:|What you can do after receiving the account:|After receiving the account, you can:}
+- {Change the account details to your own|Edit the account details to your own|Replace the account details with your own};
+- {Remove friends|Delete friends from the list};
+- {Add new friends|Add friends};
+- {Accept trades|Receive and accept trades};
+
+{What You CANNOT Do After Receiving the Account:|What you cannot do after receiving the account:|After receiving the account, you cannot:}
+- {Make purchases or change your region during the first 30 days (the account needs time to adjust to your login IP)|Buy anything or change your region in the first 30 days (the account needs time to adjust to your login IP)|Make purchases or switch region within the first 30 days (the account needs time to adapt to your login IP)}
+- {Redeem gift cards on the account|Use gift cards on the account|Activate gift cards on the account}
+- {Spam or mass-message other users|Send spam or mass messages to other users|Mass-message or spam other users}
+- {Use cheats or hacks in games - we are not responsible for any VAC bans resulting from cheating|Use cheats or hacks in games - we are not responsible for VAC bans caused by cheating|Cheat or use hacks in games - we are not responsible for any VAC bans caused by cheating}
+
+{If you have any questions - feel free to contact us in chat! We are always happy to help.|If you have any questions, feel free to contact us in chat! We are always happy to help.|Got questions? Feel free to message us in chat - we are always happy to help!}

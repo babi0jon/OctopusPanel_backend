@@ -1,0 +1,20 @@
+# Python project typical ignores
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Pytest
+.pytest_cache/
+
+# Virtual environments
+venv/
+env/
+.env
+config/config.json
+config/config.local.json
+
+# User requested
+cookies_profile/
+
+# Local runtime data
+data/

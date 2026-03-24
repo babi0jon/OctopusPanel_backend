@@ -1,0 +1,7 @@
+from app.services.lolz.scrapers.base_scraper import BaseScraper
+
+
+class CsScraper(BaseScraper):
+    search_path = "/steam"
+    builder_category = "cs"
+    log_label = "CS accounts"
