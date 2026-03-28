@@ -12,10 +12,10 @@ def _get_descriptions_directory() -> Path:
 
 
 def _get_template_path(category_name: str) -> Path:
-    normalized_category_name = str(category_name or "").strip().lower()
-    if not normalized_category_name:
+    category_key = "" if category_name is None else str(category_name)
+    if not category_key:
         raise ValueError("Category name is required for description templates")
-    return _get_descriptions_directory() / f"{normalized_category_name}.txt"
+    return _get_descriptions_directory() / f"{category_key}.txt"
 
 
 @lru_cache(maxsize=None)

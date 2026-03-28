@@ -87,7 +87,7 @@ async def list_parse_run_batch(
                 marketplace=marketplace.value,
                 assigned_account=str(listing.assigned_account).strip(),
                 marketplace_price=str(listing.marketplace_price).strip(),
-                marketplace_category=str(listing.marketplace_category).strip(),
+                marketplace_category=str(listing.marketplace_category),
                 status=listing.status,
                 created_at=listing.created_at,
                 synced_at=listing.synced_at,

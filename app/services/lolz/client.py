@@ -12,12 +12,19 @@ logger = get_logger(__name__)
 
 DEFAULT_LOLZ_BASE_URLS = ("https://prod-api.lzt.market",)
 
+QueryParams = dict[str, Any]
+
 
 class LolzMarketClientProtocol(Protocol):
     """Structural interface that any LOLZ market client must implement."""
 
-    def get_market_page(self, path: str, params: dict[str, Any], page: int) -> dict[str, Any]: ...
-    def get_item(self, item_id: str | int, currency: str | None = None) -> dict[str, Any]: ...
+    def get_market_page(self, path: str, params: QueryParams | None, page: int) -> dict[str, Any]: ...
+    def get_item(
+        self,
+        item_id: str | int,
+        currency: str | None = None,
+        extra_params: QueryParams | None = None,
+    ) -> dict[str, Any]: ...
 
 
 class LoggerProtocol(Protocol):
@@ -104,11 +111,29 @@ class LolzClient:
         )
 
     @staticmethod
-    def _build_url(base_url: str, path: str, params: dict[str, Any] | None) -> str:
+    def _build_url(base_url: str, path: str, params: QueryParams | None) -> str:
         query = ""
         if params:
             query = "?" + urlencode(params, doseq=True)
         return f"{base_url}{path}{query}"
+
+    @staticmethod
+    def _copy_query_params(params: QueryParams | None) -> QueryParams:
+        if params is None:
+            return {}
+        return dict(params)
+
+    @staticmethod
+    def _append_query_param(params: QueryParams, key: str, value: Any) -> QueryParams:
+        params[key] = value
+        return params
+
+    @staticmethod
+    def _build_headers() -> dict[str, str]:
+        return {
+            "Accept": "application/json",
+            "User-Agent": "OctopusRelister/1.0",
+        }
 
     def _throttle_before_request(self, is_category_search: bool) -> None:
         now = time.monotonic()
@@ -128,24 +153,21 @@ class LolzClient:
         if is_category_search:
             self._last_search_request_at = request_started_at
 
-    def _request(
+    def _request_text(
         self,
         path: str,
-        params: dict[str, Any] | None = None,
+        params: QueryParams | None = None,
         *,
         is_category_search: bool = False,
-    ) -> dict[str, Any]:
+    ) -> str:
         if not path.startswith("/"):
             raise LolzInvalidPathError(f"LOLZ path must start with '/': {path!r}")
 
         last_error: LolzRequestError | None = None
         for base_url in self.base_urls:
             url = self._build_url(base_url=base_url, path=path, params=params)
-            request_headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "Accept": "application/json",
-                "User-Agent": "OctopusRelister/1.0",
-            }
+            request_headers = self._build_headers()
+            request_headers["Authorization"] = f"Bearer {self.api_key}"
             logger.info(
                 "LOLZ request: url=%s path=%s params=%s is_category_search=%s",
                 url,
@@ -171,10 +193,7 @@ class LolzClient:
                         status_code,
                         len(payload),
                     )
-                    try:
-                        return json.loads(payload)
-                    except json.JSONDecodeError as exc:
-                        raise LolzRequestError(f"Invalid JSON response from {url}") from exc
+                    return payload
             except HTTPError as exc:
                 code = exc.code
                 if code in (401, 403):
@@ -207,22 +226,55 @@ class LolzClient:
             raise last_error
         raise LolzRequestError("LZT API request failed")
 
-    def get_market_page(self, path: str, params: dict[str, Any], page: int) -> dict[str, Any]:
-        page_params = dict(params)
-        page_params["page"] = page
+    def _request(
+        self,
+        path: str,
+        params: QueryParams | None = None,
+        *,
+        is_category_search: bool = False,
+    ) -> dict[str, Any]:
+        payload = self._request_text(
+            path,
+            params,
+            is_category_search=is_category_search,
+        )
+        try:
+            return json.loads(payload)
+        except json.JSONDecodeError as exc:
+            raise LolzRequestError(f"Invalid JSON response from {path}") from exc
+
+    def get_market_page(self, path: str, params: QueryParams | None, page: int) -> dict[str, Any]:
+        page_params = self._copy_query_params(params)
+        self._append_query_param(page_params, "page", page)
         normalized_path = str(path).strip()
         if not normalized_path.startswith("/"):
             raise LolzInvalidPathError(f"LOLZ market path must start with '/': {path!r}")
         return self._request(normalized_path, page_params, is_category_search=True)
 
-    def get_item(self, item_id: str | int, currency: str | None = None) -> dict[str, Any]:
+    def get_item(
+        self,
+        item_id: str | int,
+        currency: str | None = None,
+        extra_params: QueryParams | None = None,
+    ) -> dict[str, Any]:
         normalized_item_id = normalize_lolz_item_id(item_id)
 
-        params: dict[str, Any] | None = None
+        params: QueryParams | None = None
+        if extra_params is not None:
+            params = self._copy_query_params(extra_params)
         if currency is not None:
             normalized_currency = str(currency).strip().lower()
             if not normalized_currency:
                 raise LolzConfigurationError("Currency value cannot be blank")
-            params = {"currency": normalized_currency}
+            if params is None:
+                params = {}
+            self._append_query_param(params, "currency", normalized_currency)
 
         return self._request(f"/{normalized_item_id}", params=params, is_category_search=False)
+
+    def get_item_image(self, item_id: str | int, *, image_type: str) -> dict[str, Any]:
+        return self._request(
+            f"/{item_id}/image",
+            params={"type": image_type},
+            is_category_search=False,
+        )

@@ -4,7 +4,6 @@ import re
 from datetime import datetime
 
 
-GAMES_OWNED_LABELS = ["200+", "150+", "100+", "70+", "50+", "30+", "10+", "5+", "4 or below"]
 _GAMES_COUNT_RE = re.compile(r"(?im)^\s*Games\s*Count\s*:\s*([0-9][0-9,\s]*)\b")
 _REGISTRATION_YEAR_RE = re.compile(r"(?im)^\s*.*Registration\s*Date\s*:\s*.*?(\d{4})\s*$")
 _REGISTRATION_COUNTRY_RE = re.compile(

@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from app.models import ListingStatus
-from app.shared_types import DEFAULT_MARKETPLACE, normalize_marketplace_name
+from app.shared_types import MarketplaceName
 
 
 class ListingOut(BaseModel):
@@ -28,18 +28,13 @@ class ListingOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    @field_validator("marketplace", mode="before")
-    @classmethod
-    def _normalize_marketplace(cls, value: object) -> str:
-        return normalize_marketplace_name(value, default=DEFAULT_MARKETPLACE)
-
 
 class ListingUpdate(BaseModel):
     """Partial update - only fields provided will be changed."""
 
     model_config = ConfigDict(extra="forbid")
 
-    marketplace: str | SkipJsonSchema[None] = Field(
+    marketplace: MarketplaceName | SkipJsonSchema[None] = Field(
         None,
         description="Target marketplace. Allowed values: g2g, z2u.",
     )
@@ -65,17 +60,6 @@ class ListingUpdate(BaseModel):
             joined_fields = ", ".join(null_fields)
             raise ValueError(f"These fields do not accept null: {joined_fields}. Omit a field to leave it unchanged.")
         return value
-
-    @field_validator("marketplace", mode="before")
-    @classmethod
-    def _normalize_marketplace_update(
-        cls,
-        value: str | None,
-    ) -> str | None:
-        if value is None:
-            return None
-        return normalize_marketplace_name(value)
-
 
 class ListingsPageOut(BaseModel):
     items: list[ListingOut]

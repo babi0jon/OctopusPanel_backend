@@ -8,12 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ListingStatus
 from app.queries.listings import POSTABLE_LISTING_STATUSES, list_parse_run_listings
-from app.services.g2g.poster_manager import IMPLEMENTED_API_CATEGORIES, KNOWN_CATEGORIES
+from app.services.g2g.posters.poster_registry import IMPLEMENTED_API_CATEGORIES, KNOWN_CATEGORIES
 from app.services.g2g.session_manager.profile_info import load_profile_infos as load_g2g_profile_infos
 from app.services.z2u.poster.registry import POSTER_REGISTRY
 from app.services.z2u.session_manager.monitor import build_z2u_monitor_status_rows
 from app.services.z2u.session_manager.profile_info import load_profile_infos as load_z2u_profile_infos
-from app.shared_types import DEFAULT_MARKETPLACE, normalize_marketplace_name
+from app.shared_types import G2G_MARKETPLACE, Z2U_MARKETPLACE
 
 
 @dataclass(frozen=True)
@@ -75,22 +75,22 @@ async def build_posting_validation(
     parse_run_id: int,
     marketplace: str,
 ) -> PostingValidationResult:
-    normalized_marketplace = normalize_marketplace_name(marketplace, default=DEFAULT_MARKETPLACE)
+    marketplace_name = marketplace
     listings = await list_parse_run_listings(
         db,
         parse_run_id=parse_run_id,
-        marketplace=normalized_marketplace,
+        marketplace=marketplace_name,
     )
     if not listings:
-        raise ValueError(f"No {normalized_marketplace} listings were found for parse run {parse_run_id}")
+        raise ValueError(f"No {marketplace_name} listings were found for parse run {parse_run_id}")
 
-    context = await _load_marketplace_validation_context(normalized_marketplace)
+    context = await _load_marketplace_validation_context(marketplace_name)
     items: list[PostingValidationItem] = []
     eligible_listings = 0
     ready_listings = 0
 
     for listing in listings:
-        assigned_account = str(listing.assigned_account or "").strip()
+        assigned_account = str(listing.assigned_account).strip()
         eligible_for_posting = (
             listing.status in POSTABLE_LISTING_STATUSES
             and bool(assigned_account)
@@ -99,10 +99,10 @@ async def build_posting_validation(
         if eligible_for_posting:
             eligible_listings += 1
             issues = _validate_listing_values(
-                marketplace=normalized_marketplace,
+                marketplace=marketplace_name,
                 assigned_account=assigned_account,
-                marketplace_category=str(listing.marketplace_category or "").strip(),
-                marketplace_price=str(listing.marketplace_price or "").strip(),
+                marketplace_category=str(listing.marketplace_category),
+                marketplace_price=str(listing.marketplace_price).strip(),
                 context=context,
                 require_complete_fields=True,
                 require_runtime_checks=True,
@@ -117,8 +117,8 @@ async def build_posting_validation(
                 title=str(listing.title).strip(),
                 status=listing.status,
                 assigned_account=assigned_account,
-                marketplace_price=str(listing.marketplace_price or "").strip(),
-                marketplace_category=str(listing.marketplace_category or "").strip(),
+                marketplace_price=str(listing.marketplace_price).strip(),
+                marketplace_category=str(listing.marketplace_category),
                 eligible_for_posting=eligible_for_posting,
                 ready_to_post=eligible_for_posting and not issues,
                 issues=issues,
@@ -130,15 +130,15 @@ async def build_posting_validation(
     ready_to_post = eligible_listings > 0 and invalid_listings == 0
 
     if eligible_listings <= 0:
-        message = f"No {normalized_marketplace} listings are eligible for posting in parse run {parse_run_id}."
+        message = f"No {marketplace_name} listings are eligible for posting in parse run {parse_run_id}."
     elif ready_to_post:
-        message = f"{ready_listings} {normalized_marketplace} listing(s) are ready to post."
+        message = f"{ready_listings} {marketplace_name} listing(s) are ready to post."
     else:
-        message = f"Batch has {invalid_listings} blocking listing(s) for {normalized_marketplace}."
+        message = f"Batch has {invalid_listings} blocking listing(s) for {marketplace_name}."
 
     return PostingValidationResult(
         parse_run_id=parse_run_id,
-        marketplace=normalized_marketplace,
+        marketplace=marketplace_name,
         ready_to_post=ready_to_post,
         message=message,
         total_listings=len(listings),
@@ -153,10 +153,7 @@ async def build_posting_validation(
 async def validate_listing_configurations(
     candidates: list[ListingConfigurationCandidate],
 ) -> dict[int, tuple[PostingValidationIssue, ...]]:
-    marketplaces = {
-        normalize_marketplace_name(candidate.marketplace, default=DEFAULT_MARKETPLACE)
-        for candidate in candidates
-    }
+    marketplaces = {candidate.marketplace for candidate in candidates}
     contexts = {
         marketplace: await _load_marketplace_validation_context(marketplace)
         for marketplace in sorted(marketplaces)
@@ -164,13 +161,13 @@ async def validate_listing_configurations(
 
     results: dict[int, tuple[PostingValidationIssue, ...]] = {}
     for candidate in candidates:
-        normalized_marketplace = normalize_marketplace_name(candidate.marketplace, default=DEFAULT_MARKETPLACE)
+        marketplace_name = candidate.marketplace
         results[candidate.listing_id] = _validate_listing_values(
-            marketplace=normalized_marketplace,
-            assigned_account=str(candidate.assigned_account or "").strip(),
-            marketplace_category=str(candidate.marketplace_category or "").strip(),
-            marketplace_price=str(candidate.marketplace_price or "").strip(),
-            context=contexts[normalized_marketplace],
+            marketplace=marketplace_name,
+            assigned_account=str(candidate.assigned_account).strip(),
+            marketplace_category=str(candidate.marketplace_category),
+            marketplace_price=str(candidate.marketplace_price).strip(),
+            context=contexts[marketplace_name],
             require_complete_fields=False,
             require_runtime_checks=False,
         )
@@ -178,8 +175,8 @@ async def validate_listing_configurations(
 
 
 async def _load_marketplace_validation_context(marketplace: str) -> _MarketplaceValidationContext:
-    normalized_marketplace = normalize_marketplace_name(marketplace, default=DEFAULT_MARKETPLACE)
-    if normalized_marketplace == "g2g":
+    marketplace_name = marketplace
+    if marketplace_name == G2G_MARKETPLACE:
         profiles = await asyncio.to_thread(load_g2g_profile_infos)
         configured_accounts = frozenset(profile.seller_id for profile in profiles)
         accounts_with_cookie_file = frozenset(
@@ -188,7 +185,7 @@ async def _load_marketplace_validation_context(marketplace: str) -> _Marketplace
             if profile.cookie_path.exists()
         )
         return _MarketplaceValidationContext(
-            marketplace=normalized_marketplace,
+            marketplace=marketplace_name,
             configured_accounts=configured_accounts,
             accounts_with_cookie_file=accounts_with_cookie_file,
             session_alive_by_account={},
@@ -196,7 +193,7 @@ async def _load_marketplace_validation_context(marketplace: str) -> _Marketplace
             implemented_categories=frozenset(IMPLEMENTED_API_CATEGORIES),
         )
 
-    if normalized_marketplace == "z2u":
+    if marketplace_name == Z2U_MARKETPLACE:
         profiles = await asyncio.to_thread(load_z2u_profile_infos)
         monitor_rows = build_z2u_monitor_status_rows(profiles)
         configured_accounts = frozenset(profile.username for profile in profiles)
@@ -210,7 +207,7 @@ async def _load_marketplace_validation_context(marketplace: str) -> _Marketplace
             for row in monitor_rows
         }
         return _MarketplaceValidationContext(
-            marketplace=normalized_marketplace,
+            marketplace=marketplace_name,
             configured_accounts=configured_accounts,
             accounts_with_cookie_file=accounts_with_cookie_file,
             session_alive_by_account=session_alive_by_account,
@@ -232,11 +229,11 @@ def _validate_listing_values(
     require_runtime_checks: bool,
 ) -> tuple[PostingValidationIssue, ...]:
     issues: list[PostingValidationIssue] = []
-    normalized_account = str(assigned_account or "").strip()
-    normalized_category = _normalize_marketplace_category(marketplace, marketplace_category)
-    normalized_price = str(marketplace_price or "").strip()
+    account_name = str(assigned_account).strip()
+    category_name = marketplace_category
+    price_value = str(marketplace_price).strip()
 
-    if not normalized_account:
+    if not account_name:
         if require_complete_fields:
             issues.append(
                 PostingValidationIssue(
@@ -244,31 +241,31 @@ def _validate_listing_values(
                     message="Assigned account is required before posting.",
                 )
             )
-    elif normalized_account not in context.configured_accounts:
+    elif account_name not in context.configured_accounts:
         issues.append(
             PostingValidationIssue(
                 code="unknown_assigned_account",
-                message=f"Assigned account '{normalized_account}' is not configured for {marketplace}.",
+                message=f"Assigned account '{account_name}' is not configured for {marketplace}.",
             )
         )
     else:
-        if require_runtime_checks and normalized_account not in context.accounts_with_cookie_file:
+        if require_runtime_checks and account_name not in context.accounts_with_cookie_file:
             issues.append(
                 PostingValidationIssue(
                     code="missing_cookie_file",
-                    message=f"Configured account '{normalized_account}' is missing a cookie file.",
+                    message=f"Configured account '{account_name}' is missing a cookie file.",
                 )
             )
-        session_alive = context.session_alive_by_account.get(normalized_account)
+        session_alive = context.session_alive_by_account.get(account_name)
         if require_runtime_checks and session_alive is False:
             issues.append(
                 PostingValidationIssue(
                     code="session_unavailable",
-                    message=f"Configured account '{normalized_account}' has an invalid or expired session.",
+                    message=f"Configured account '{account_name}' has an invalid or expired session.",
                 )
             )
 
-    if not normalized_category:
+    if not category_name:
         if require_complete_fields:
             issues.append(
                 PostingValidationIssue(
@@ -276,22 +273,22 @@ def _validate_listing_values(
                     message="Marketplace category is required before posting.",
                 )
             )
-    elif normalized_category not in context.supported_categories:
+    elif category_name not in context.supported_categories:
         issues.append(
             PostingValidationIssue(
                 code="unsupported_marketplace_category",
                 message=f"Category '{marketplace_category}' is not supported for {marketplace}.",
             )
         )
-    elif normalized_category not in context.implemented_categories:
+    elif category_name not in context.implemented_categories:
         issues.append(
             PostingValidationIssue(
                 code="unimplemented_marketplace_category",
-                message=f"Category '{normalized_category}' is not implemented for {marketplace} posting yet.",
+                message=f"Category '{category_name}' is not implemented for {marketplace} posting yet.",
             )
         )
 
-    if not normalized_price:
+    if not price_value:
         if require_complete_fields:
             issues.append(
                 PostingValidationIssue(
@@ -299,22 +296,15 @@ def _validate_listing_values(
                     message="Marketplace price is required before posting.",
                 )
             )
-    elif not _is_positive_decimal(normalized_price):
+    elif not _is_positive_decimal(price_value):
         issues.append(
             PostingValidationIssue(
                 code="invalid_marketplace_price",
-                message=f"Marketplace price '{normalized_price}' must be a positive number.",
+                message=f"Marketplace price '{price_value}' must be a positive number.",
             )
         )
 
     return tuple(issues)
-
-
-def _normalize_marketplace_category(marketplace: str, category: str) -> str:
-    normalized_category = str(category or "").strip().lower()
-    if marketplace == "g2g" and normalized_category == "fn":
-        return "fortnite"
-    return normalized_category
 
 
 def _is_positive_decimal(value: str) -> bool:

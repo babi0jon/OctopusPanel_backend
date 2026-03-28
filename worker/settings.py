@@ -5,7 +5,7 @@ from arq.connections import RedisSettings
 from app.arq_pool import build_redis_settings
 from app.config import get_settings
 from app.database import create_all_tables
-from app.paths import ensure_runtime_directories
+from app.paths import DROPBOX_IMAGES_DIR, ensure_runtime_directories
 from app.sources_database import create_parse_sources_tables
 from utils.logger import get_logger, setup_logging
 from worker.g2g_tasks import run_g2g_cleanup, run_g2g_post
@@ -24,7 +24,7 @@ def _build_redis_settings() -> RedisSettings:
 async def startup(ctx: dict) -> None:
     _ = ctx
     settings = get_settings()
-    ensure_runtime_directories(settings.work_input_dir)
+    ensure_runtime_directories(settings.work_input_dir, DROPBOX_IMAGES_DIR)
     await create_all_tables()
     await create_parse_sources_tables()
     logger.info("Worker startup complete: db=ok sources_db=ok dirs=ok")

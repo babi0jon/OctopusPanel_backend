@@ -13,7 +13,7 @@ from app.api import g2g, jobs, listings, lolz, parse_runs, parse_sources, z2u
 from app.arq_pool import create_arq_pool_or_fail_fast
 from app.config import get_settings
 from app.database import create_all_tables
-from app.paths import ensure_runtime_directories
+from app.paths import DROPBOX_IMAGES_DIR, ensure_runtime_directories
 from app.schemas.common import HealthResponse
 from app.services.z2u.session_manager.monitor import Z2USessionMonitor
 from app.sources_database import create_parse_sources_tables
@@ -31,7 +31,7 @@ async def lifespan(app: FastAPI):
         await create_parse_sources_tables()
 
         settings = get_settings()
-        ensure_runtime_directories(settings.work_input_dir)
+        ensure_runtime_directories(settings.work_input_dir, DROPBOX_IMAGES_DIR)
 
         arq_pool = await create_arq_pool_or_fail_fast()
         app.state.arq_pool = arq_pool

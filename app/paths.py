@@ -3,6 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 
+DROPBOX_IMAGES_DIR = "data/images_dropbox"
+
+
 def ensure_runtime_directories(*directories: str) -> None:
     for directory in directories:
         Path(directory).mkdir(parents=True, exist_ok=True)

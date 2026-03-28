@@ -2,44 +2,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.g2g.posters.common import FAILED_STATUS, POSTED_STATUS, build_listing_outcome
+from app.services.g2g.posters.poster_registry import get_poster_class
 from app.services.g2g.session_manager.profile_info import G2GProfileInfo, get_profile_info
 from app.services.g2g.session_manager.session import G2GSession
-from app.services.g2g.steam_api_poster import create_steam_offer
 from app.services.g2g.types import G2GListingData
 from app.shared_types import G2G_MARKETPLACE
 from utils.logger import get_logger
 
 
 logger = get_logger(__name__)
-POSTED_STATUS = "posted"
-FAILED_STATUS = "failed"
-KNOWN_CATEGORIES = {"steam", "cs", "fortnite"}
-IMPLEMENTED_API_CATEGORIES = {"steam"}
-
-
-def _build_listing_outcome(
-    listing: G2GListingData,
-    *,
-    status: str,
-    reason: str,
-    error: str | None = None,
-    offer_id: str | None = None,
-) -> dict[str, Any]:
-    outcome: dict[str, Any] = {
-        "listing_id": listing.listing_id,
-        "source_item_id": listing.source_item_id,
-        "row_number": listing.row_number,
-        "status": status,
-        "reason": reason,
-        "title": listing.title,
-        "marketplace": G2G_MARKETPLACE,
-        "marketplace_category": listing.marketplace_category,
-    }
-    if error:
-        outcome["error"] = error
-    if offer_id:
-        outcome["offer_id"] = offer_id
-    return outcome
 
 
 def _group_listings_by_assigned_account(
@@ -61,7 +33,7 @@ def _build_group_error_outcomes(
     error: str,
 ) -> list[dict[str, Any]]:
     return [
-        _build_listing_outcome(
+        build_listing_outcome(
             listing,
             status=FAILED_STATUS,
             reason=reason,
@@ -86,9 +58,7 @@ async def _post_listings_for_profile(
         logger.info("G2G: Started account '%s' for %s listing(s)", profile.seller_id, len(listings_for_profile))
 
         for profile_listing_index, listing in enumerate(listings_for_profile, start=1):
-            category_name = str(listing.marketplace_category).strip().lower()
-            if category_name == "fn":
-                category_name = "fortnite"
+            category_name = str(listing.marketplace_category)
             if not category_name:
                 failed_missing_category += 1
                 failed_count += 1
@@ -97,7 +67,7 @@ async def _post_listings_for_profile(
                     listing.row_number,
                 )
                 listing_outcomes.append(
-                    _build_listing_outcome(
+                    build_listing_outcome(
                         listing,
                         status=FAILED_STATUS,
                         reason="missing_g2g_category",
@@ -105,7 +75,9 @@ async def _post_listings_for_profile(
                 )
                 continue
 
-            if category_name not in KNOWN_CATEGORIES:
+            try:
+                poster_class = get_poster_class(category_name)
+            except KeyError:
                 failed_unknown_category += 1
                 failed_count += 1
                 logger.warning(
@@ -114,7 +86,7 @@ async def _post_listings_for_profile(
                     listing.marketplace_category,
                 )
                 listing_outcomes.append(
-                    _build_listing_outcome(
+                    build_listing_outcome(
                         listing,
                         status=FAILED_STATUS,
                         reason="unsupported_g2g_category",
@@ -122,7 +94,7 @@ async def _post_listings_for_profile(
                 )
                 continue
 
-            if category_name not in IMPLEMENTED_API_CATEGORIES:
+            if not poster_class.implemented:
                 failed_unimplemented_category += 1
                 failed_count += 1
                 logger.warning(
@@ -131,7 +103,7 @@ async def _post_listings_for_profile(
                     category_name,
                 )
                 listing_outcomes.append(
-                    _build_listing_outcome(
+                    build_listing_outcome(
                         listing,
                         status=FAILED_STATUS,
                         reason="unimplemented_g2g_category",
@@ -148,10 +120,11 @@ async def _post_listings_for_profile(
                     category_name,
                     listing.marketplace_price,
                 )
-                offer_id = await create_steam_offer(session, profile, listing)
+                poster = poster_class(session=session, profile=profile, listing=listing)
+                offer_id = await poster.create_offer()
                 posted_count += 1
                 listing_outcomes.append(
-                    _build_listing_outcome(
+                    build_listing_outcome(
                         listing,
                         status=POSTED_STATUS,
                         reason="posted",
@@ -177,7 +150,7 @@ async def _post_listings_for_profile(
                     exc,
                 )
                 listing_outcomes.append(
-                    _build_listing_outcome(
+                    build_listing_outcome(
                         listing,
                         status=FAILED_STATUS,
                         reason="posting_error",

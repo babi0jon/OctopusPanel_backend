@@ -2,33 +2,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.g2g.session_manager.profile_info import G2GProfileInfo
-from app.services.g2g.session_manager.session import G2GSession
-from app.services.g2g.steam_attributes import (
+from app.services.g2g.posters.steam.attributes import (
     extract_games_count,
     extract_registration_country,
     extract_steam_age,
     map_games_count_to_dropdown_value,
 )
+from app.services.g2g.posters.steam.constants import (
+    BRAND_ID,
+    GAMES_OWNED_COLLECTION_ID,
+    GAMES_OWNED_DATASET_IDS,
+    REGION_COLLECTION_ID,
+    SERVICE_ID,
+    STEAM_AGE_COLLECTION_ID,
+)
+from app.services.g2g.session_manager.profile_info import G2GProfileInfo
 from app.services.g2g.types import G2GListingData
-
-
-SERVICE_ID = "f6a1aba5-473a-4044-836a-8968bbab16d7"
-BRAND_ID = "lgc_game_20647"
-GAMES_OWNED_COLLECTION_ID = "b7811700"
-STEAM_AGE_COLLECTION_ID = "33e42e40"
-REGION_COLLECTION_ID = "294cea68"
-GAMES_OWNED_DATASET_IDS = {
-    "200+": "54022034",
-    "150+": "e2445303",
-    "100+": "b8ce505f",
-    "70+": "9ee71fcc",
-    "50+": "5c736c73",
-    "30+": "4ff36a9d",
-    "10+": "759a34c4",
-    "5+": "350d9920",
-    "4 or below": "a5be43d2",
-}
 
 
 def build_steam_offer_payload(profile: G2GProfileInfo, listing: G2GListingData) -> dict[str, Any]:
@@ -68,19 +57,3 @@ def build_steam_offer_payload(profile: G2GProfileInfo, listing: G2GListingData) 
         "wholesale_details": [],
         "other_wholesale_details": [],
     }
-
-
-async def create_steam_offer(
-    session: G2GSession,
-    profile: G2GProfileInfo,
-    listing: G2GListingData,
-) -> str:
-    response = await session.post("/offer?v=v2", json=build_steam_offer_payload(profile, listing))
-    response.raise_for_status()
-
-    data = response.json()
-    payload = data.get("payload") if isinstance(data, dict) else None
-    offer_id = str(payload.get("offer_id") or "").strip() if isinstance(payload, dict) else ""
-    if not offer_id:
-        raise RuntimeError(f"G2G offer create response did not include offer_id: {data!r}")
-    return offer_id

@@ -16,8 +16,7 @@ POSTER_REGISTRY: dict[str, Z2UPoster] = {
 
 
 def get_poster_for_category(category_name: str) -> Z2UPoster:
-    normalized = str(category_name or "").strip().lower()
     try:
-        return POSTER_REGISTRY[normalized]
+        return POSTER_REGISTRY[category_name]
     except KeyError as exc:
         raise KeyError(f"Unsupported Z2U category: {category_name}") from exc

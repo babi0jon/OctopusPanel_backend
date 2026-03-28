@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlparse
 from app.services.listingbuilder import build_description, build_marketplace_price, build_title
 from app.shared_types import G2G_MARKETPLACE
 from app.services.listingbuilder.utils import _to_float
-from app.services.lolz.client import LolzConfigurationError, LolzMarketClientProtocol, LoggerProtocol
+from app.services.lolz.client import QueryParams, LolzConfigurationError, LolzMarketClientProtocol, LoggerProtocol
 
 
 class LolzSchemaError(RuntimeError):
@@ -41,7 +41,7 @@ class BaseScraper:
     def _extract_item_id(item: dict[str, Any]) -> str:
         return str(item.get("item_id", "")).strip()
 
-    def _effective_params(self, url: str) -> dict[str, Any]:
+    def _effective_params(self, url: str) -> QueryParams:
         params = self._params_from_url(url)
         params["currency"] = self.target_price_currency
         return params
@@ -91,6 +91,7 @@ class BaseScraper:
             "title": build_title(listing_item, category_name=self.builder_category),
             "description": build_description(listing_item, category_name=self.builder_category),
             "price": usd_price,
+            "assigned_account": "",
             "marketplace": self.target_marketplace,
             "marketplace_price": build_marketplace_price(usd_price, markup),
             "marketplace_category": self.builder_category,
@@ -267,7 +268,7 @@ class BaseScraper:
 
         return items, has_next
 
-    def _iter_pages(self, params: dict[str, Any]) -> Iterator[tuple[int, list[Any], bool]]:
+    def _iter_pages(self, params: QueryParams) -> Iterator[tuple[int, list[Any], bool]]:
         if not self.search_path:
             raise LolzConfigurationError("search_path is required for scraper")
 

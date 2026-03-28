@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from app.paths import ensure_runtime_directories
+from app.paths import DROPBOX_IMAGES_DIR, ensure_runtime_directories
 
 
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
@@ -23,6 +23,9 @@ class AppSettings:
     lolz_api_token: str
     telegram_bot_token: str
     telegram_user_id: str
+    dropbox_app_key: str
+    dropbox_app_secret: str
+    dropbox_refresh_token: str
     redis_url: str
     database_url: str
     work_input_dir: str
@@ -33,6 +36,9 @@ def _default_config_data() -> dict[str, object]:
         "lolz_api_token": "",
         "telegram_bot_token": "",
         "telegram_user_id": "",
+        "dropbox_app_key": "",
+        "dropbox_app_secret": "",
+        "dropbox_refresh_token": "",
     }
 
 
@@ -49,6 +55,9 @@ def _all_settings_field_names() -> tuple[str, ...]:
         "lolz_api_token",
         "telegram_bot_token",
         "telegram_user_id",
+        "dropbox_app_key",
+        "dropbox_app_secret",
+        "dropbox_refresh_token",
         "redis_url",
         "database_url",
         "work_input_dir",
@@ -81,7 +90,14 @@ def get_restart_required_changed_fields(previous: AppSettings, current: AppSetti
 
 def _normalize_config_data(data: Mapping[str, object]) -> dict[str, object]:
     normalized = _default_config_data()
-    for key in ("lolz_api_token", "telegram_bot_token", "telegram_user_id"):
+    for key in (
+        "lolz_api_token",
+        "telegram_bot_token",
+        "telegram_user_id",
+        "dropbox_app_key",
+        "dropbox_app_secret",
+        "dropbox_refresh_token",
+    ):
         if key in data and data[key] is not None:
             normalized[key] = str(data[key]).strip()
     return normalized
@@ -125,6 +141,9 @@ def _settings_from_data(data: Mapping[str, object]) -> AppSettings:
         lolz_api_token=str(data["lolz_api_token"]),
         telegram_bot_token=str(data["telegram_bot_token"]),
         telegram_user_id=str(data["telegram_user_id"]),
+        dropbox_app_key=str(data["dropbox_app_key"]),
+        dropbox_app_secret=str(data["dropbox_app_secret"]),
+        dropbox_refresh_token=str(data["dropbox_refresh_token"]),
         redis_url=runtime_settings["redis_url"],
         database_url=runtime_settings["database_url"],
         work_input_dir=runtime_settings["work_input_dir"],
@@ -155,7 +174,7 @@ def save_settings(**updates: object | None) -> AppSettings:
         json.dumps(normalized, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
-    ensure_runtime_directories(DEFAULT_WORK_INPUT_DIR)
+    ensure_runtime_directories(DEFAULT_WORK_INPUT_DIR, DROPBOX_IMAGES_DIR)
     return reload_settings()
 
 

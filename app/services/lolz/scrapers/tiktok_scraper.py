@@ -37,6 +37,7 @@ class TiktokScraper(BaseScraper):
             "title": title,
             "description": _compact_text(listing_item.get("description")),
             "price": usd_price,
+            "assigned_account": "",
             "marketplace": self.target_marketplace,
             "marketplace_price": build_marketplace_price(usd_price, markup),
             "marketplace_category": self.builder_category,

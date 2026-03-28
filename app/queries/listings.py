@@ -17,6 +17,35 @@ from app.shared_types import (
 
 
 POSTABLE_LISTING_STATUSES = (ListingStatus.parsed, ListingStatus.failed)
+MINECRAFT_ROW_DEFAULTS: dict[str, object] = {
+    "minecraft_id": "",
+    "minecraft_nickname": "",
+    "minecraft_nickname_length": 0,
+    "minecraft_country": "",
+    "minecraft_java": 0,
+    "minecraft_bedrock": 0,
+    "minecraft_can_change_nickname": 0,
+    "minecraft_next_username_change_at": 0,
+    "minecraft_created_at": 0,
+    "minecraft_hypixel_rank": "",
+    "minecraft_hypixel_level": 0,
+    "minecraft_hypixel_achievement": 0,
+    "minecraft_hypixel_last_login": 0,
+    "minecraft_hypixel_ban": 0,
+    "minecraft_hypixel_ban_reason": "",
+    "minecraft_hypixel_skyblock_level": 0,
+    "minecraft_hypixel_skyblock_net_worth": 0,
+    "minecraft_hypixel_skyblock_api_enabled": 0,
+    "minecraft_dungeons": 0,
+    "minecraft_legends": 0,
+    "minecraft_capes_count": 0,
+    "minecraft_subscription_name": "",
+    "minecraft_subscription_ends": 0,
+    "minecraft_subscription_auto_renew": 0,
+    "minecraft_email_reset_date": 0,
+    "minecraft_minecoins": 0,
+    "minecraft_has_paid_license": False,
+}
 
 
 async def list_listings_page(
@@ -178,15 +207,7 @@ async def persist_parse_results(*, parse_run_id: int, rows: list[dict[str, Any]]
             if existing_listing is None:
                 existing_listing = Listing(
                     parse_run_id=parse_run_id,
-                    source_item_id=normalized_row["source_item_id"],
-                    url=normalized_row["url"],
-                    title=normalized_row["title"],
-                    description=normalized_row["description"],
-                    price=normalized_row["price"],
-                    assigned_account=normalized_row["assigned_account"],
-                    marketplace=normalized_row["marketplace"],
-                    marketplace_price=normalized_row["marketplace_price"],
-                    marketplace_category=normalized_row["marketplace_category"],
+                    **normalized_row,
                     status=ListingStatus.parsed,
                     synced_at=now,
                 )
@@ -275,6 +296,33 @@ async def load_postable_marketplace_listings(
             assigned_account=str(listing.assigned_account).strip(),
             marketplace_price=str(listing.marketplace_price).strip(),
             marketplace_category=str(listing.marketplace_category).strip(),
+            minecraft_id=str(listing.minecraft_id).strip(),
+            minecraft_nickname=str(listing.minecraft_nickname).strip(),
+            minecraft_nickname_length=int(listing.minecraft_nickname_length),
+            minecraft_country=str(listing.minecraft_country).strip(),
+            minecraft_java=int(listing.minecraft_java),
+            minecraft_bedrock=int(listing.minecraft_bedrock),
+            minecraft_can_change_nickname=int(listing.minecraft_can_change_nickname),
+            minecraft_next_username_change_at=int(listing.minecraft_next_username_change_at),
+            minecraft_created_at=int(listing.minecraft_created_at),
+            minecraft_hypixel_rank=str(listing.minecraft_hypixel_rank).strip(),
+            minecraft_hypixel_level=int(listing.minecraft_hypixel_level),
+            minecraft_hypixel_achievement=int(listing.minecraft_hypixel_achievement),
+            minecraft_hypixel_last_login=int(listing.minecraft_hypixel_last_login),
+            minecraft_hypixel_ban=int(listing.minecraft_hypixel_ban),
+            minecraft_hypixel_ban_reason=str(listing.minecraft_hypixel_ban_reason).strip(),
+            minecraft_hypixel_skyblock_level=int(listing.minecraft_hypixel_skyblock_level),
+            minecraft_hypixel_skyblock_net_worth=int(listing.minecraft_hypixel_skyblock_net_worth),
+            minecraft_hypixel_skyblock_api_enabled=int(listing.minecraft_hypixel_skyblock_api_enabled),
+            minecraft_dungeons=int(listing.minecraft_dungeons),
+            minecraft_legends=int(listing.minecraft_legends),
+            minecraft_capes_count=int(listing.minecraft_capes_count),
+            minecraft_subscription_name=str(listing.minecraft_subscription_name).strip(),
+            minecraft_subscription_ends=int(listing.minecraft_subscription_ends),
+            minecraft_subscription_auto_renew=int(listing.minecraft_subscription_auto_renew),
+            minecraft_email_reset_date=int(listing.minecraft_email_reset_date),
+            minecraft_minecoins=int(listing.minecraft_minecoins),
+            minecraft_has_paid_license=bool(listing.minecraft_has_paid_license),
         )
         for index, listing in enumerate(listings, start=1)
     ], source_label
@@ -285,6 +333,30 @@ async def load_postable_g2g_listings(*, parse_run_id: int) -> tuple[list[Marketp
         marketplace=G2G_MARKETPLACE,
         parse_run_id=parse_run_id,
     )
+
+
+async def get_listing_statuses_by_source_item_ids(
+    *,
+    source_item_ids: set[str],
+) -> dict[str, ListingStatus]:
+    normalized_source_item_ids = {
+        str(source_item_id).strip()
+        for source_item_id in source_item_ids
+        if str(source_item_id).strip()
+    }
+    if not normalized_source_item_ids:
+        return {}
+
+    async with async_session_maker() as session:
+        statement = select(Listing.source_item_id, Listing.status).where(
+            Listing.source_item_id.in_(normalized_source_item_ids)
+        )
+        rows = (await session.execute(statement)).all()
+
+    return {
+        str(source_item_id).strip(): status
+        for source_item_id, status in rows
+    }
 
 
 async def apply_posting_outcomes(outcomes: list[dict[str, Any]]) -> None:
@@ -312,7 +384,7 @@ async def apply_posting_outcomes(outcomes: list[dict[str, Any]]) -> None:
 
             marketplace = outcome.get("marketplace")
             if marketplace is not None:
-                listing.marketplace = normalize_marketplace_name(marketplace, default=DEFAULT_MARKETPLACE)
+                listing.marketplace = str(marketplace)
             listing.status = ListingStatus(str(outcome["status"]).strip().lower())
             listing.synced_at = _utc_now_naive()
 
@@ -423,8 +495,25 @@ def _normalize_listing_row(*, row: dict[str, Any]) -> dict[str, Any]:
         "marketplace_category": str(
             row.get("marketplace_category") or row.get("Marketplace_category") or row.get("G2G_category") or ""
         ).strip(),
+        **_normalize_minecraft_row(row),
     }
 
 
 def _utc_now_naive() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _normalize_minecraft_row(row: dict[str, Any]) -> dict[str, Any]:
+    normalized_row: dict[str, Any] = {}
+    for field_name, default_value in MINECRAFT_ROW_DEFAULTS.items():
+        raw_value = row.get(field_name, default_value)
+        if isinstance(default_value, bool):
+            normalized_row[field_name] = bool(raw_value)
+        elif isinstance(default_value, int):
+            try:
+                normalized_row[field_name] = int(raw_value)
+            except (TypeError, ValueError):
+                normalized_row[field_name] = default_value
+        else:
+            normalized_row[field_name] = str(raw_value or "").strip()
+    return normalized_row

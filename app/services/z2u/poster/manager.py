@@ -64,7 +64,7 @@ async def _post_listings_for_profile(
         logger.info("Z2U: Started username '%s' for %s listing(s)", profile.username, len(listings_for_profile))
 
         for profile_listing_index, listing in enumerate(listings_for_profile, start=1):
-            category_name = str(listing.marketplace_category).strip().lower()
+            category_name = str(listing.marketplace_category)
             if not category_name:
                 failed_missing_category += 1
                 failed_count += 1

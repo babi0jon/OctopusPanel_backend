@@ -22,7 +22,7 @@ from app.schemas.listings import (
     ListingUpdate,
 )
 from app.services.posting import ListingConfigurationCandidate, validate_listing_configurations
-from app.shared_types import MarketplaceName, normalize_marketplace_name
+from app.shared_types import MarketplaceName
 
 
 router = APIRouter()
@@ -145,13 +145,15 @@ async def update_listing(
 def _build_listing_updates(payload: ListingUpdate) -> dict[str, object]:
     updates = payload.model_dump(exclude_unset=True)
     updates.pop("id", None)
-    for key in ("assigned_account", "marketplace_price", "marketplace_category"):
+    for key in ("assigned_account", "marketplace_price"):
         if key in updates:
             updates[key] = str(updates[key]).strip()
+    if "marketplace_category" in updates:
+        updates["marketplace_category"] = str(updates["marketplace_category"])
     if "status" in updates:
         updates["status"] = cast(ListingStatus, updates["status"]).value
     if "marketplace" in updates:
-        updates["marketplace"] = normalize_marketplace_name(updates["marketplace"])
+        updates["marketplace"] = cast(MarketplaceName, updates["marketplace"]).value
     return updates
 
 
@@ -162,10 +164,10 @@ def _build_listing_configuration_candidate(
 ) -> ListingConfigurationCandidate:
     return ListingConfigurationCandidate(
         listing_id=int(listing.id),
-        marketplace=str(updates.get("marketplace", listing.marketplace) or "").strip(),
-        assigned_account=str(updates.get("assigned_account", listing.assigned_account) or "").strip(),
-        marketplace_price=str(updates.get("marketplace_price", listing.marketplace_price) or "").strip(),
-        marketplace_category=str(updates.get("marketplace_category", listing.marketplace_category) or "").strip(),
+        marketplace=str(updates.get("marketplace", listing.marketplace)),
+        assigned_account=str(updates.get("assigned_account", listing.assigned_account)).strip(),
+        marketplace_price=str(updates.get("marketplace_price", listing.marketplace_price)).strip(),
+        marketplace_category=str(updates.get("marketplace_category", listing.marketplace_category)),
     )
 
 
