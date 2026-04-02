@@ -84,36 +84,48 @@ def build_description(item: dict[str, Any]) -> str:
     skin_titles = get_cosmetic_titles(item, "fortniteSkins")
     pickaxe_titles = get_cosmetic_titles(item, "fortnitePickaxe")
     emote_titles = get_cosmetic_titles(item, "fortniteDance")
-    skin_count = get_count(item, "fortnite_skin_count", fallback=len(skin_titles))
-    pickaxe_count = get_count(item, "fortnite_pickaxe_count", fallback=len(pickaxe_titles))
-    emote_count = get_count(item, "fortnite_dance_count", fallback=len(emote_titles))
+    glider_titles = get_cosmetic_titles(item, "fortniteGliders")
+    skin_count = get_count(item, "fortnite_skin_count")
+    pickaxe_count = get_count(item, "fortnite_pickaxe_count")
+    emote_count = get_count(item, "fortnite_dance_count")
+    glider_count = get_count(item, "fortnite_glider_count")
 
-    email_change_status = "Can change mail now" if can_change_email(item) else "Can't change mail"
+    can_change_mail = can_change_email(item)
+    email_change_status = "Can change mail now" if can_change_mail else "Can't change mail"
+    email_change_date = format_change_email_date(item)
     access_text = (
         "Full Access(Epic Games and Email Data Changeable)"
-        if can_change_email(item)
+        if can_change_mail
         else "Full Access(Epic Games and Email Data Not Changeable)"
     )
+    email_change_line = f"Email change date - {email_change_date}"
+    if email_change_date != "Can change now":
+        email_change_line = f"{email_change_line} ({email_change_status})"
 
     intro_lines = [
         f"Offer #{source_item_id}",
-        f"PickAxes - {pickaxe_count}, Emotes - {emote_count}, Skins - {skin_count}",
-        "",
-        access_text,
-        "",
-        f"Email change date - {format_change_email_date(item)} ({email_change_status})",
-        "",
-        f"Platforms you can play with this account - {get_platform_display(item)}",
-        "",
-        WARNING_TEXT,
-        "",
+        f"PickAxes - {pickaxe_count}, Emotes - {emote_count}, Skins - {skin_count}, Gliders - {glider_count}",
     ]
+    intro_lines.extend(
+        [
+            "",
+            access_text,
+            "",
+            email_change_line,
+            "",
+            f"Platforms you can play with this account - {get_platform_display(item)}",
+            "",
+            WARNING_TEXT,
+            "",
+        ]
+    )
 
-    section_order = ["Skins", "Pickaxes", "Emotes"]
+    section_order = ["Skins", "Pickaxes", "Emotes", "Gliders"]
     all_titles = {
         "Skins": skin_titles,
         "Pickaxes": pickaxe_titles,
         "Emotes": emote_titles,
+        "Gliders": glider_titles,
     }
 
     full_description = _render_description(

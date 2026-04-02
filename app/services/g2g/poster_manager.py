@@ -7,7 +7,6 @@ from app.services.g2g.posters.poster_registry import get_poster_class
 from app.services.g2g.session_manager.profile_info import G2GProfileInfo, get_profile_info
 from app.services.g2g.session_manager.session import G2GSession
 from app.services.g2g.types import G2GListingData
-from app.shared_types import G2G_MARKETPLACE
 from utils.logger import get_logger
 
 
@@ -267,7 +266,6 @@ async def post_listings(
 
         return {
             "parse_run_id": parse_run_id,
-            "marketplace": G2G_MARKETPLACE,
             "source_file": source_label,
             "total_listings": total_listings,
             "posted_listings": posted_count,

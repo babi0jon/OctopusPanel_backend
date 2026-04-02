@@ -9,13 +9,10 @@ from app.services.lolz.parsing import (
 )
 from app.services.lolz.scrapers import (
     CsScraper,
-    DiscordScraper,
     FortniteScraper,
-    InstagramScraper,
     MinecraftScraper,
     RobloxScraper,
     SteamScraper,
-    TiktokScraper,
 )
 
 __all__ = [
@@ -23,11 +20,8 @@ __all__ = [
     "SteamScraper",
     "CsScraper",
     "FortniteScraper",
-    "InstagramScraper",
-    "TiktokScraper",
     "MinecraftScraper",
     "RobloxScraper",
-    "DiscordScraper",
     "parse_links_text",
     "parse_links_file",
     "parse_rows_once",

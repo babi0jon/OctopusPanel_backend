@@ -34,7 +34,7 @@ logger = get_logger(__name__)
     summary="List parse sources",
 )
 async def get_parse_sources(
-    platform: str | None = Query(None, description="Filter by platform key, for example instagram"),
+    platform: str | None = Query(None, description="Filter by platform key, for example steam"),
     enabled: bool | None = Query(None, description="Filter by enabled state"),
 ) -> list[ParseSourceOut]:
     return [ParseSourceOut.model_validate(source) for source in await list_parse_sources(platform=platform, enabled=enabled)]

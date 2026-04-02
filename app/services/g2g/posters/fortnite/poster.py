@@ -6,7 +6,7 @@ from app.services.g2g.posters.fortnite.payload import build_fortnite_offer_paylo
 
 class FortnitePoster(BaseG2GPoster):
     category_name = "fortnite"
-    implemented = False
+    implemented = True
 
     async def create_offer(self) -> str:
         response = await self.session.post(

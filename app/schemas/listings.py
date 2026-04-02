@@ -7,7 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from app.models import ListingStatus
-from app.shared_types import MarketplaceName
 
 
 class ListingOut(BaseModel):
@@ -18,7 +17,6 @@ class ListingOut(BaseModel):
     title: str
     description: str
     price: str
-    marketplace: str
     assigned_account: str
     marketplace_price: str
     marketplace_category: str
@@ -34,18 +32,14 @@ class ListingUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    marketplace: MarketplaceName | SkipJsonSchema[None] = Field(
-        None,
-        description="Target marketplace. Allowed values: g2g, z2u.",
-    )
     assigned_account: str | SkipJsonSchema[None] = Field(
         None,
-        description="Assigned account identifier. For G2G use profile_id, for Z2U use username.",
+        description="Assigned account identifier. For G2G use profile_id.",
     )
     marketplace_price: str | SkipJsonSchema[None] = Field(None, description="Marketplace listing price")
     marketplace_category: str | SkipJsonSchema[None] = Field(
         None,
-        description="Marketplace category, for example steam, cs, fortnite, instagram, or tiktok.",
+        description="Marketplace category, for example steam, cs, fortnite, roblox, or minecraft.",
     )
     status: ListingStatus | SkipJsonSchema[None] = Field(None, description="Override status manually")
 

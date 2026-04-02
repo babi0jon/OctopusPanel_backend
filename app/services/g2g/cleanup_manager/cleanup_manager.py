@@ -4,8 +4,13 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import select
+
+from app.database import async_session_maker
 from app.config import get_settings
+from app.models import Listing
 from app.queries.listings import delete_listings_by_source_item_ids
+from app.services.dropbox_imguploader.delete import delete_fortnite_images
 from app.services.g2g.session_manager.profile_info import G2GProfileInfo, get_profile_info, load_profile_infos
 from app.services.lolz.item_state_checker import LolzItemStateChecker
 from utils.logger import get_logger
@@ -15,11 +20,42 @@ from app.services.g2g.cleanup_manager.offer_description_parser import extract_of
 
 
 logger = get_logger(__name__)
+FORTNITE_CATEGORY = "fortnite"
 
 
 def _log_offer_decision(offer: G2GLiveOffer, item_id: int | None, action_label: str) -> None:
     item_id_text = "" if item_id is None else str(item_id)
     logger.info(f"{action_label}: {offer.title} | LOLZ {item_id_text} | G2G {offer.offer_id}")
+
+
+async def _cleanup_deleted_fortnite_dropbox_images(source_item_ids: set[str]) -> int:
+    if not source_item_ids:
+        return 0
+
+    async with async_session_maker() as session:
+        rows = (
+            await session.execute(
+                select(Listing.source_item_id).where(
+                    Listing.source_item_id.in_(source_item_ids),
+                    Listing.marketplace_category == FORTNITE_CATEGORY,
+                )
+            )
+        ).scalars().all()
+
+    fortnite_item_ids = {
+        str(source_item_id).strip()
+        for source_item_id in rows
+        if str(source_item_id).strip()
+    }
+    if not fortnite_item_ids:
+        return 0
+
+    settings = get_settings()
+    for item_id in fortnite_item_ids:
+        await asyncio.to_thread(delete_fortnite_images, item_id, settings=settings)
+
+    logger.info("Deleted Dropbox images for %s Fortnite item(s).", len(fortnite_item_ids))
+    return len(fortnite_item_ids)
 
 
 @dataclass
@@ -180,6 +216,7 @@ async def _cleanup_single_profile(
                         for offer_id in deleted_offer_ids
                         if offer_id in removable_source_item_ids_by_offer_id
                     }
+                    await _cleanup_deleted_fortnite_dropbox_images(deleted_source_item_ids)
                     page_db_deleted = await delete_listings_by_source_item_ids(deleted_source_item_ids)
                     stats.db_rows_deleted += page_db_deleted
                 else:
@@ -222,40 +259,37 @@ async def _cleanup_single_profile(
                         logger.info("No more offers need to be deleted.")
                     break
             else:
-                async with LolzItemStateChecker(
-                    lolz_token,
-                    proxy=g2g_client.proxy_url,
-                ) as lolz_checker:
-                    while True:
-                        pass_deleted = 0
-                        restart_from_first_page = False
+                lolz_checker = LolzItemStateChecker(lolz_token)
+                while True:
+                    pass_deleted = 0
+                    restart_from_first_page = False
 
-                        first_page_offers = await g2g_client.get_live_offers_page(offers_context, 1)
-                        pagination = await g2g_client.get_live_offer_pagination(offers_context)
-                        total_pages = pagination.total_pages if pagination.total_pages > 0 else (1 if first_page_offers else 0)
-                        logger.info(f"Found {pagination.total_result} live offers on {total_pages} pages.")
+                    first_page_offers = await g2g_client.get_live_offers_page(offers_context, 1)
+                    pagination = await g2g_client.get_live_offer_pagination(offers_context)
+                    total_pages = pagination.total_pages if pagination.total_pages > 0 else (1 if first_page_offers else 0)
+                    logger.info(f"Found {pagination.total_result} live offers on {total_pages} pages.")
 
-                        if total_pages < 1:
-                            logger.info("No live offers left to check.")
-                            break
-
-                        pass_deleted += await process_page(1, first_page_offers, lolz_checker)
-
-                        for page_number in range(2, total_pages + 1):
-                            page_offers = await g2g_client.get_live_offers_page(offers_context, page_number)
-                            if not page_offers:
-                                logger.info(f"Page {page_number} no longer exists after deletions. Returning to page 1.")
-                                restart_from_first_page = True
-                                break
-                            pass_deleted += await process_page(page_number, page_offers, lolz_checker)
-
-                        if restart_from_first_page and pass_deleted > 0:
-                            logger.info("Starting again from page 1 to catch shifted offers.")
-                            continue
-
-                        if pass_deleted == 0:
-                            logger.info("No more offers need to be deleted.")
+                    if total_pages < 1:
+                        logger.info("No live offers left to check.")
                         break
+
+                    pass_deleted += await process_page(1, first_page_offers, lolz_checker)
+
+                    for page_number in range(2, total_pages + 1):
+                        page_offers = await g2g_client.get_live_offers_page(offers_context, page_number)
+                        if not page_offers:
+                            logger.info(f"Page {page_number} no longer exists after deletions. Returning to page 1.")
+                            restart_from_first_page = True
+                            break
+                        pass_deleted += await process_page(page_number, page_offers, lolz_checker)
+
+                    if restart_from_first_page and pass_deleted > 0:
+                        logger.info("Starting again from page 1 to catch shifted offers.")
+                        continue
+
+                    if pass_deleted == 0:
+                        logger.info("No more offers need to be deleted.")
+                    break
 
             stats.profiles_processed += 1
             logger.info(

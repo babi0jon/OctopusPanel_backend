@@ -18,14 +18,6 @@ _job_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
 )
 _logging_configured = False
 
-
-class LogContextFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.request_id = getattr(record, "request_id", _request_id_var.get())
-        record.job_id = getattr(record, "job_id", _job_id_var.get())
-        return True
-
-
 def _normalize_level(level: int | str) -> int:
     if isinstance(level, int):
         return level
@@ -42,11 +34,10 @@ def setup_logging(level: int | str = logging.INFO) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(
         logging.Formatter(
-            fmt="%(asctime)s | %(levelname)s | %(name)s | req=%(request_id)s job=%(job_id)s | %(message)s",
+            fmt="[%(asctime)s][%(levelname)s][%(name)s]: %(message)s",
             datefmt="%Y-%m-%d %H:%M:%S",
         )
     )
-    handler.addFilter(LogContextFilter())
 
     resolved_level = _normalize_level(level)
 

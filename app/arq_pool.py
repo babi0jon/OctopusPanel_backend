@@ -25,5 +25,6 @@ async def create_arq_pool_or_fail_fast() -> ArqRedis:
     except Exception:
         raise RuntimeError(
             f"Redis is unavailable at {settings.host}:{settings.port}/{settings.database}. "
-            "Start Redis first or update the hardcoded Redis URL in app/config.py."
+            "Start Redis with `docker compose up -d redis` and keep REDIS_URL set to "
+            "`redis://127.0.0.1:6379/0` unless you intentionally changed the runtime topology."
         ) from None

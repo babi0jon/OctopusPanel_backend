@@ -1,62 +1,18 @@
 """Async SQLite database engine and session factory."""
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, AsyncGenerator
-from urllib.parse import urlparse
 
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from app.config import get_settings
+from app.paths import ensure_sqlite_parent_dir
 
 DATABASE_URL = get_settings().database_url
 
-MINECRAFT_LISTING_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("minecraft_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
-    ("minecraft_nickname", "VARCHAR(64) NOT NULL DEFAULT ''"),
-    ("minecraft_nickname_length", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_country", "VARCHAR(128) NOT NULL DEFAULT ''"),
-    ("minecraft_java", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_bedrock", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_can_change_nickname", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_next_username_change_at", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_created_at", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_hypixel_rank", "VARCHAR(64) NOT NULL DEFAULT ''"),
-    ("minecraft_hypixel_level", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_hypixel_achievement", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_hypixel_last_login", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_hypixel_ban", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_hypixel_ban_reason", "TEXT NOT NULL DEFAULT ''"),
-    ("minecraft_hypixel_skyblock_level", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_hypixel_skyblock_net_worth", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_hypixel_skyblock_api_enabled", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_dungeons", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_legends", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_capes_count", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_subscription_name", "VARCHAR(128) NOT NULL DEFAULT ''"),
-    ("minecraft_subscription_ends", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_subscription_auto_renew", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_email_reset_date", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_minecoins", "INTEGER NOT NULL DEFAULT 0"),
-    ("minecraft_has_paid_license", "BOOLEAN NOT NULL DEFAULT 0"),
-)
-
-
-def _ensure_sqlite_parent_dir(database_url: str) -> None:
-    parsed = urlparse(database_url)
-    if parsed.scheme != "sqlite+aiosqlite":
-        return
-
-    raw_path = parsed.path.lstrip("/")
-    if not raw_path:
-        return
-
-    Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
-
-
-_ensure_sqlite_parent_dir(DATABASE_URL)
+ensure_sqlite_parent_dir(DATABASE_URL, env_name="DATABASE_URL")
 
 engine = create_async_engine(
     DATABASE_URL,
@@ -107,8 +63,7 @@ def _migrate_sqlite_schema(sync_conn) -> None:
     if not _table_exists(sync_conn, "listings"):
         return
 
-    _ensure_listings_minecraft_columns(sync_conn)
-    _assert_supported_listings_schema(sync_conn)
+    _assert_supported_listings_schema(sync_conn, allow_legacy_columns=True)
     _assert_no_orphan_listings(sync_conn)
     if _needs_persistent_listings_migration(sync_conn):
         _migrate_listings_to_persistent_current_state(sync_conn)
@@ -129,7 +84,7 @@ def _load_column_names(sync_conn, table_name: str) -> set[str]:
     return {str(row.get("name") or "").strip() for row in rows if str(row.get("name") or "").strip()}
 
 
-def _assert_supported_listings_schema(sync_conn) -> None:
+def _assert_supported_listings_schema(sync_conn, *, allow_legacy_columns: bool = False) -> None:
     column_names = _load_column_names(sync_conn, "listings")
     required_columns = {
         "id",
@@ -141,18 +96,15 @@ def _assert_supported_listings_schema(sync_conn) -> None:
         "price",
         "assigned_account",
         "marketplace_price",
-        "marketplace",
         "marketplace_category",
         "status",
         "created_at",
         "synced_at",
     }
-    required_columns.update(column_name for column_name, _ in MINECRAFT_LISTING_COLUMNS)
     missing_columns = sorted(required_columns - column_names)
-    unexpected_legacy_columns = sorted(
-        legacy_column for legacy_column in ("updated_at", "item_id", "g2g_price", "g2g_category")
-        if legacy_column in column_names
-    )
+    unexpected_legacy_columns = _load_legacy_listing_columns(column_names)
+    if allow_legacy_columns:
+        unexpected_legacy_columns = []
     if missing_columns or unexpected_legacy_columns:
         raise RuntimeError(_build_database_rebuild_message(missing_columns, unexpected_legacy_columns))
 
@@ -180,6 +132,8 @@ def _assert_strict_listings_schema(sync_conn) -> None:
 
 def _needs_persistent_listings_migration(sync_conn) -> bool:
     if not _table_exists(sync_conn, "parse_run_listings"):
+        return True
+    if _load_legacy_listing_columns(_load_column_names(sync_conn, "listings")):
         return True
     return not _has_unique_source_item_constraint(sync_conn)
 
@@ -231,12 +185,6 @@ def _migrate_listings_to_persistent_current_state(sync_conn) -> None:
         if source_item_id in canonical_rows_by_source_item_id:
             continue
 
-        marketplace = row.get("marketplace")
-        if marketplace is None:
-            raise RuntimeError(
-                "Detected listings without marketplace. Delete data/octopus.db and restart the API to rebuild "
-                "the persistent listings database."
-            )
         marketplace_category = row.get("marketplace_category")
         if marketplace_category is None:
             raise RuntimeError(
@@ -253,39 +201,11 @@ def _migrate_listings_to_persistent_current_state(sync_conn) -> None:
             "description": str(row.get("description") or "").strip(),
             "price": str(row.get("price") or "").strip(),
             "assigned_account": str(row.get("assigned_account") or "").strip(),
-            "marketplace_price": str(row.get("marketplace_price") or "").strip(),
-            "marketplace": str(marketplace),
+            "marketplace_price": str(row.get("marketplace_price") or row.get("g2g_price") or "").strip(),
             "marketplace_category": str(marketplace_category),
             "status": str(row.get("status") or "parsed").strip().lower() or "parsed",
             "created_at": row.get("created_at"),
             "synced_at": row.get("synced_at") or row.get("created_at"),
-            "minecraft_id": str(row.get("minecraft_id") or "").strip(),
-            "minecraft_nickname": str(row.get("minecraft_nickname") or "").strip(),
-            "minecraft_nickname_length": int(row.get("minecraft_nickname_length") or 0),
-            "minecraft_country": str(row.get("minecraft_country") or "").strip(),
-            "minecraft_java": int(row.get("minecraft_java") or 0),
-            "minecraft_bedrock": int(row.get("minecraft_bedrock") or 0),
-            "minecraft_can_change_nickname": int(row.get("minecraft_can_change_nickname") or 0),
-            "minecraft_next_username_change_at": int(row.get("minecraft_next_username_change_at") or 0),
-            "minecraft_created_at": int(row.get("minecraft_created_at") or 0),
-            "minecraft_hypixel_rank": str(row.get("minecraft_hypixel_rank") or "").strip(),
-            "minecraft_hypixel_level": int(row.get("minecraft_hypixel_level") or 0),
-            "minecraft_hypixel_achievement": int(row.get("minecraft_hypixel_achievement") or 0),
-            "minecraft_hypixel_last_login": int(row.get("minecraft_hypixel_last_login") or 0),
-            "minecraft_hypixel_ban": int(row.get("minecraft_hypixel_ban") or 0),
-            "minecraft_hypixel_ban_reason": str(row.get("minecraft_hypixel_ban_reason") or "").strip(),
-            "minecraft_hypixel_skyblock_level": int(row.get("minecraft_hypixel_skyblock_level") or 0),
-            "minecraft_hypixel_skyblock_net_worth": int(row.get("minecraft_hypixel_skyblock_net_worth") or 0),
-            "minecraft_hypixel_skyblock_api_enabled": int(row.get("minecraft_hypixel_skyblock_api_enabled") or 0),
-            "minecraft_dungeons": int(row.get("minecraft_dungeons") or 0),
-            "minecraft_legends": int(row.get("minecraft_legends") or 0),
-            "minecraft_capes_count": int(row.get("minecraft_capes_count") or 0),
-            "minecraft_subscription_name": str(row.get("minecraft_subscription_name") or "").strip(),
-            "minecraft_subscription_ends": int(row.get("minecraft_subscription_ends") or 0),
-            "minecraft_subscription_auto_renew": int(row.get("minecraft_subscription_auto_renew") or 0),
-            "minecraft_email_reset_date": int(row.get("minecraft_email_reset_date") or 0),
-            "minecraft_minecoins": int(row.get("minecraft_minecoins") or 0),
-            "minecraft_has_paid_license": 1 if row.get("minecraft_has_paid_license") else 0,
         }
 
     if _table_exists(sync_conn, "parse_run_listings"):
@@ -304,35 +224,7 @@ def _migrate_listings_to_persistent_current_state(sync_conn) -> None:
             price VARCHAR(64) NOT NULL DEFAULT '',
             assigned_account VARCHAR(256) NOT NULL DEFAULT '',
             marketplace_price VARCHAR(64) NOT NULL DEFAULT '',
-            marketplace VARCHAR(256) NOT NULL DEFAULT 'g2g',
             marketplace_category VARCHAR(128) NOT NULL DEFAULT '',
-            minecraft_id VARCHAR(64) NOT NULL DEFAULT '',
-            minecraft_nickname VARCHAR(64) NOT NULL DEFAULT '',
-            minecraft_nickname_length INTEGER NOT NULL DEFAULT 0,
-            minecraft_country VARCHAR(128) NOT NULL DEFAULT '',
-            minecraft_java INTEGER NOT NULL DEFAULT 0,
-            minecraft_bedrock INTEGER NOT NULL DEFAULT 0,
-            minecraft_can_change_nickname INTEGER NOT NULL DEFAULT 0,
-            minecraft_next_username_change_at INTEGER NOT NULL DEFAULT 0,
-            minecraft_created_at INTEGER NOT NULL DEFAULT 0,
-            minecraft_hypixel_rank VARCHAR(64) NOT NULL DEFAULT '',
-            minecraft_hypixel_level INTEGER NOT NULL DEFAULT 0,
-            minecraft_hypixel_achievement INTEGER NOT NULL DEFAULT 0,
-            minecraft_hypixel_last_login INTEGER NOT NULL DEFAULT 0,
-            minecraft_hypixel_ban INTEGER NOT NULL DEFAULT 0,
-            minecraft_hypixel_ban_reason TEXT NOT NULL DEFAULT '',
-            minecraft_hypixel_skyblock_level INTEGER NOT NULL DEFAULT 0,
-            minecraft_hypixel_skyblock_net_worth INTEGER NOT NULL DEFAULT 0,
-            minecraft_hypixel_skyblock_api_enabled INTEGER NOT NULL DEFAULT 0,
-            minecraft_dungeons INTEGER NOT NULL DEFAULT 0,
-            minecraft_legends INTEGER NOT NULL DEFAULT 0,
-            minecraft_capes_count INTEGER NOT NULL DEFAULT 0,
-            minecraft_subscription_name VARCHAR(128) NOT NULL DEFAULT '',
-            minecraft_subscription_ends INTEGER NOT NULL DEFAULT 0,
-            minecraft_subscription_auto_renew INTEGER NOT NULL DEFAULT 0,
-            minecraft_email_reset_date INTEGER NOT NULL DEFAULT 0,
-            minecraft_minecoins INTEGER NOT NULL DEFAULT 0,
-            minecraft_has_paid_license BOOLEAN NOT NULL DEFAULT 0,
             status VARCHAR(7) NOT NULL DEFAULT 'parsed',
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             synced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -364,39 +256,11 @@ def _migrate_listings_to_persistent_current_state(sync_conn) -> None:
                 price,
                 assigned_account,
                 marketplace_price,
-                marketplace,
                 marketplace_category,
-                minecraft_id,
-                minecraft_nickname,
-                minecraft_nickname_length,
-                minecraft_country,
-                minecraft_java,
-                minecraft_bedrock,
-                minecraft_can_change_nickname,
-                minecraft_next_username_change_at,
-                minecraft_created_at,
-                minecraft_hypixel_rank,
-                minecraft_hypixel_level,
-                minecraft_hypixel_achievement,
-                minecraft_hypixel_last_login,
-                minecraft_hypixel_ban,
-                minecraft_hypixel_ban_reason,
-                minecraft_hypixel_skyblock_level,
-                minecraft_hypixel_skyblock_net_worth,
-                minecraft_hypixel_skyblock_api_enabled,
-                minecraft_dungeons,
-                minecraft_legends,
-                minecraft_capes_count,
-                minecraft_subscription_name,
-                minecraft_subscription_ends,
-                minecraft_subscription_auto_renew,
-                minecraft_email_reset_date,
-                minecraft_minecoins,
-                minecraft_has_paid_license,
                 status,
                 created_at,
                 synced_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 row["id"],
@@ -408,35 +272,7 @@ def _migrate_listings_to_persistent_current_state(sync_conn) -> None:
                 row["price"],
                 row["assigned_account"],
                 row["marketplace_price"],
-                row["marketplace"],
                 row["marketplace_category"],
-                row["minecraft_id"],
-                row["minecraft_nickname"],
-                row["minecraft_nickname_length"],
-                row["minecraft_country"],
-                row["minecraft_java"],
-                row["minecraft_bedrock"],
-                row["minecraft_can_change_nickname"],
-                row["minecraft_next_username_change_at"],
-                row["minecraft_created_at"],
-                row["minecraft_hypixel_rank"],
-                row["minecraft_hypixel_level"],
-                row["minecraft_hypixel_achievement"],
-                row["minecraft_hypixel_last_login"],
-                row["minecraft_hypixel_ban"],
-                row["minecraft_hypixel_ban_reason"],
-                row["minecraft_hypixel_skyblock_level"],
-                row["minecraft_hypixel_skyblock_net_worth"],
-                row["minecraft_hypixel_skyblock_api_enabled"],
-                row["minecraft_dungeons"],
-                row["minecraft_legends"],
-                row["minecraft_capes_count"],
-                row["minecraft_subscription_name"],
-                row["minecraft_subscription_ends"],
-                row["minecraft_subscription_auto_renew"],
-                row["minecraft_email_reset_date"],
-                row["minecraft_minecoins"],
-                row["minecraft_has_paid_license"],
                 row["status"],
                 row["created_at"],
                 row["synced_at"],
@@ -487,16 +323,7 @@ def _ensure_listings_indexes(sync_conn) -> None:
     sync_conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_listings_source_item_id ON listings (source_item_id)")
     sync_conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_listings_parse_run_id ON listings (parse_run_id)")
     sync_conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_listings_status ON listings (status)")
-    sync_conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_listings_marketplace ON listings (marketplace)")
     sync_conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_listings_assigned_account ON listings (assigned_account)")
-
-
-def _ensure_listings_minecraft_columns(sync_conn) -> None:
-    column_names = _load_column_names(sync_conn, "listings")
-    for column_name, column_definition in MINECRAFT_LISTING_COLUMNS:
-        if column_name in column_names:
-            continue
-        sync_conn.exec_driver_sql(f"ALTER TABLE listings ADD COLUMN {column_name} {column_definition}")
 
 
 def _ensure_parse_run_listings_indexes(sync_conn) -> None:
@@ -519,3 +346,17 @@ def _build_database_rebuild_message(
         "Detected incompatible listings schema for persistent current-state listings "
         f"({detail_text}). Delete data/octopus.db and restart the API to rebuild the database."
     )
+
+
+def _load_legacy_listing_columns(column_names: set[str]) -> list[str]:
+    legacy_columns = {
+        legacy_column
+        for legacy_column in ("updated_at", "item_id", "g2g_price", "g2g_category", "marketplace")
+        if legacy_column in column_names
+    }
+    legacy_columns.update(
+        column_name
+        for column_name in column_names
+        if column_name.startswith("minecraft_")
+    )
+    return sorted(legacy_columns)

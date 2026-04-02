@@ -41,6 +41,8 @@ def can_change_email(item: dict[str, Any]) -> bool:
 def format_change_email_date(item: dict[str, Any]) -> str:
     timestamp = _to_int(item.get("fortnite_next_change_email_date"))
     if timestamp is None or timestamp <= 0:
+        if can_change_email(item):
+            return "Can change now"
         return "Unknown"
     return datetime.fromtimestamp(timestamp, tz=timezone.utc).strftime("%Y-%m-%d")
 

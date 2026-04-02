@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
 
 from app.services.listingbuilder import build_description, build_marketplace_price, build_title
-from app.shared_types import G2G_MARKETPLACE
 from app.services.listingbuilder.utils import _to_float
-from app.services.lolz.client import QueryParams, LolzConfigurationError, LolzMarketClientProtocol, LoggerProtocol
+from app.services.lolz.client import LolzClient, LolzConfigurationError, QueryParams
 
 
 class LolzSchemaError(RuntimeError):
@@ -16,12 +16,11 @@ class LolzSchemaError(RuntimeError):
 
 class BaseScraper:
     target_price_currency = "usd"
-    target_marketplace = G2G_MARKETPLACE
     search_path = ""
     builder_category = ""
     log_label = "Accounts"
 
-    def __init__(self, client: LolzMarketClientProtocol, logger: LoggerProtocol) -> None:
+    def __init__(self, client: LolzClient, logger: logging.Logger) -> None:
         self.client = client
         self.logger = logger
 
@@ -92,10 +91,13 @@ class BaseScraper:
             "description": build_description(listing_item, category_name=self.builder_category),
             "price": usd_price,
             "assigned_account": "",
-            "marketplace": self.target_marketplace,
             "marketplace_price": build_marketplace_price(usd_price, markup),
             "marketplace_category": self.builder_category,
         }
+
+    def _should_skip_item(self, item_id: str, item: dict[str, Any]) -> bool:
+        _ = item_id, item
+        return False
 
     def _consume_item(
         self,
@@ -105,7 +107,7 @@ class BaseScraper:
         new_item_ids: list[str],
         rows: list[dict[str, Any]] | None,
         on_item_accepted: Callable[[str, dict[str, Any]], None] | None,
-    ) -> Literal["accepted", "duplicate"]:
+    ) -> Literal["accepted", "duplicate", "skipped"]:
         if not isinstance(item, dict):
             raise LolzSchemaError(
                 f"{self.log_label} API payload contains non-object item: {type(item).__name__}"
@@ -117,6 +119,9 @@ class BaseScraper:
 
         if item_id in existing_item_ids:
             return "duplicate"
+
+        if self._should_skip_item(item_id, item):
+            return "skipped"
 
         row = self._build_listing_row(item_id=item_id, item=item, markup=markup)
 
@@ -139,9 +144,10 @@ class BaseScraper:
         rows: list[dict[str, Any]] | None,
         on_item_accepted: Callable[[str, dict[str, Any]], None] | None,
         max_new_accounts: int | None = None,
-    ) -> tuple[int, int, bool]:
+    ) -> tuple[int, int, int, bool]:
         accepted_count = 0
         duplicate_count = 0
+        skipped_count = 0
 
         for item in items:
             if max_new_accounts is not None and accepted_count >= max_new_accounts:
@@ -158,11 +164,14 @@ class BaseScraper:
             if item_status == "duplicate":
                 duplicate_count += 1
                 continue
+            if item_status == "skipped":
+                skipped_count += 1
+                continue
             if item_status == "accepted":
                 accepted_count += 1
 
         limit_reached = max_new_accounts is not None and accepted_count >= max_new_accounts
-        return accepted_count, duplicate_count, limit_reached
+        return accepted_count, duplicate_count, skipped_count, limit_reached
 
     def _parse_link(
         self,
@@ -176,13 +185,14 @@ class BaseScraper:
         on_item_accepted: Callable[[str, dict[str, Any]], None] | None,
         on_page_fetched: Callable[[dict[str, Any]], None] | None,
         max_accounts_per_link: int | None,
-    ) -> tuple[int, int]:
+    ) -> tuple[int, int, int]:
         params = self._effective_params(url)
         self.logger.info(f"[{index}/{links_total}] Fetching {self.log_label}: {url}")
 
         total_items_for_link = 0
         total_accepted_for_link = 0
-        skipped_duplicates_for_link = 0
+        duplicates_for_link = 0
+        skipped_for_link = 0
         stop_reason = "source_exhausted"
 
         for page, items, has_next in self._iter_pages(params):
@@ -196,7 +206,7 @@ class BaseScraper:
                     stop_reason = f"max_accounts_per_link_reached({max_accounts_per_link})"
                     break
 
-            accepted_count, duplicate_count, limit_reached = self._consume_page_items(
+            accepted_count, duplicate_count, skipped_count, limit_reached = self._consume_page_items(
                 items=items,
                 markup=markup,
                 existing_item_ids=existing_item_ids,
@@ -206,7 +216,8 @@ class BaseScraper:
                 max_new_accounts=remaining_accounts_for_link,
             )
             total_accepted_for_link += accepted_count
-            skipped_duplicates_for_link += duplicate_count
+            duplicates_for_link += duplicate_count
+            skipped_for_link += skipped_count
 
             if limit_reached:
                 stop_reason = f"max_accounts_per_link_reached({max_accounts_per_link})"
@@ -230,10 +241,11 @@ class BaseScraper:
 
         self.logger.info(
             f"[{index}/{links_total}] Completed: fetched {total_items_for_link}, "
-            f"accepted {total_accepted_for_link}, skipped_from_base {skipped_duplicates_for_link}, "
+            f"accepted {total_accepted_for_link}, duplicates {duplicates_for_link}, "
+            f"skipped {skipped_for_link}, "
             f"stop_reason {stop_reason}"
         )
-        return total_items_for_link, skipped_duplicates_for_link
+        return total_items_for_link, duplicates_for_link, skipped_for_link
 
     def _validate_page_payload(self, data: dict[str, Any], page: int) -> tuple[list[Any], bool]:
         if "items" not in data or "hasNextPage" not in data:
@@ -282,6 +294,58 @@ class BaseScraper:
                 break
             page += 1
 
+    @staticmethod
+    def _validate_max_accounts_per_link(max_accounts_per_link: int | None) -> int | None:
+        if max_accounts_per_link is not None:
+            if isinstance(max_accounts_per_link, bool) or not isinstance(max_accounts_per_link, int):
+                raise ValueError("max_accounts_per_link must be an integer")
+            if max_accounts_per_link < 1:
+                raise ValueError("max_accounts_per_link must be greater than 0")
+        return max_accounts_per_link
+
+    def _log_parse_summary(
+        self,
+        total_fetched: int,
+        new_item_ids: list[str],
+        total_duplicates: int,
+        total_skipped: int,
+    ) -> None:
+        self.logger.info(f"Fetched accounts total: {total_fetched}")
+        self.logger.info(f"New accounts: {len(new_item_ids)}")
+        self.logger.info(f"Skipped duplicates from base: {total_duplicates}")
+        self.logger.info(f"Skipped unsupported items: {total_skipped}")
+
+    def parse_link(
+        self,
+        *,
+        url: str,
+        markup: float,
+        existing_item_ids: set[str],
+        on_item_accepted: Callable[[str, dict[str, Any]], None] | None = None,
+        on_page_fetched: Callable[[dict[str, Any]], None] | None = None,
+        collect_rows: bool = True,
+        max_accounts_per_link: int | None = None,
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        resolved_max_accounts_per_link = self._validate_max_accounts_per_link(max_accounts_per_link)
+
+        rows: list[dict[str, Any]] = []
+        rows_target: list[dict[str, Any]] | None = rows if collect_rows else None
+        new_item_ids: list[str] = []
+        total_fetched, total_duplicates, total_skipped = self._parse_link(
+            index=1,
+            links_total=1,
+            url=url,
+            markup=markup,
+            existing_item_ids=existing_item_ids,
+            new_item_ids=new_item_ids,
+            rows=rows_target,
+            on_item_accepted=on_item_accepted,
+            on_page_fetched=on_page_fetched,
+            max_accounts_per_link=resolved_max_accounts_per_link,
+        )
+        self._log_parse_summary(total_fetched, new_item_ids, total_duplicates, total_skipped)
+        return rows, new_item_ids
+
     def parse(
         self,
         links_with_markup: list[tuple[str, float]],
@@ -291,21 +355,18 @@ class BaseScraper:
         collect_rows: bool = True,
         max_accounts_per_link: int | None = None,
     ) -> tuple[list[dict[str, Any]], list[str]]:
-        if max_accounts_per_link is not None:
-            if isinstance(max_accounts_per_link, bool) or not isinstance(max_accounts_per_link, int):
-                raise ValueError("max_accounts_per_link must be an integer")
-            if max_accounts_per_link < 1:
-                raise ValueError("max_accounts_per_link must be greater than 0")
+        resolved_max_accounts_per_link = self._validate_max_accounts_per_link(max_accounts_per_link)
 
         rows: list[dict[str, Any]] = []
         rows_target: list[dict[str, Any]] | None = rows if collect_rows else None
         new_item_ids: list[str] = []
-        skipped_duplicates = 0
         total_fetched = 0
+        total_duplicates = 0
+        total_skipped = 0
         links_total = len(links_with_markup)
 
         for index, (url, markup) in enumerate(links_with_markup, 1):
-            fetched_for_link, skipped_for_link = self._parse_link(
+            fetched_for_link, duplicates_for_link, skipped_for_link = self._parse_link(
                 index=index,
                 links_total=links_total,
                 url=url,
@@ -315,12 +376,11 @@ class BaseScraper:
                 rows=rows_target,
                 on_item_accepted=on_item_accepted,
                 on_page_fetched=on_page_fetched,
-                max_accounts_per_link=max_accounts_per_link,
+                max_accounts_per_link=resolved_max_accounts_per_link,
             )
             total_fetched += fetched_for_link
-            skipped_duplicates += skipped_for_link
+            total_duplicates += duplicates_for_link
+            total_skipped += skipped_for_link
 
-        self.logger.info(f"Fetched accounts total: {total_fetched}")
-        self.logger.info(f"New accounts: {len(new_item_ids)}")
-        self.logger.info(f"Skipped duplicates from AP base: {skipped_duplicates}")
+        self._log_parse_summary(total_fetched, new_item_ids, total_duplicates, total_skipped)
         return rows, new_item_ids

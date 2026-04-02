@@ -22,7 +22,6 @@ from app.schemas.listings import (
     ListingUpdate,
 )
 from app.services.posting import ListingConfigurationCandidate, validate_listing_configurations
-from app.shared_types import MarketplaceName
 
 
 router = APIRouter()
@@ -32,12 +31,11 @@ router = APIRouter()
     "",
     response_model=ListingsPageOut,
     summary="List listings",
-    description="Return paginated listings with optional marketplace and status filters.",
+    description="Return paginated listings with optional status filters.",
 )
 async def list_listings(
     page: int = Query(1, ge=1, description="Page number, starting from 1."),
     page_size: int = Query(50, ge=1, le=500, description="Number of listings to return per page."),
-    marketplace: MarketplaceName | None = Query(None, description="Filter by marketplace: g2g or z2u."),
     status: ListingStatus | None = Query(None, description="Filter by listing status."),
     parse_run_id: int | None = Query(None, ge=1, description="Filter by parse run id."),
     db: AsyncSession = Depends(get_db_session),
@@ -46,7 +44,6 @@ async def list_listings(
         db,
         page=page,
         page_size=page_size,
-        marketplace=marketplace.value if marketplace else None,
         status=status.value if status else None,
         parse_run_id=parse_run_id,
     )
@@ -152,8 +149,6 @@ def _build_listing_updates(payload: ListingUpdate) -> dict[str, object]:
         updates["marketplace_category"] = str(updates["marketplace_category"])
     if "status" in updates:
         updates["status"] = cast(ListingStatus, updates["status"]).value
-    if "marketplace" in updates:
-        updates["marketplace"] = cast(MarketplaceName, updates["marketplace"]).value
     return updates
 
 
@@ -164,7 +159,6 @@ def _build_listing_configuration_candidate(
 ) -> ListingConfigurationCandidate:
     return ListingConfigurationCandidate(
         listing_id=int(listing.id),
-        marketplace=str(updates.get("marketplace", listing.marketplace)),
         assigned_account=str(updates.get("assigned_account", listing.assigned_account)).strip(),
         marketplace_price=str(updates.get("marketplace_price", listing.marketplace_price)).strip(),
         marketplace_category=str(updates.get("marketplace_category", listing.marketplace_category)),

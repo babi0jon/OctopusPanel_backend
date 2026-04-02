@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from app.paths import DROPBOX_IMAGES_DIR, ensure_runtime_directories
+from app.paths import DROPBOX_IMAGES_DIR, WORK_INPUT_DIR, ensure_runtime_directories
 
 
-DEFAULT_REDIS_URL = "redis://localhost:6379/0"
-DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///./data/octopus.db"
-DEFAULT_WORK_INPUT_DIR = "data/input"
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "config.json"
 LOCAL_CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "config.local.json"
+ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 RESTART_REQUIRED_FIELDS = frozenset()
 PUBLIC_CONFIG_FIELDS = frozenset({"lolz_api_token", "telegram_bot_token", "telegram_user_id"})
 
@@ -42,11 +41,43 @@ def _default_config_data() -> dict[str, object]:
     }
 
 
+def load_root_env() -> None:
+    if not ENV_PATH.exists():
+        raise RuntimeError(f"Missing required runtime env file: {ENV_PATH}")
+
+    for raw_line in ENV_PATH.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+
+        name, value = line.split("=", 1)
+        env_name = name.strip()
+        if not env_name:
+            continue
+
+        os.environ[env_name] = value.strip()
+
+
+def get_required_env(name: str) -> str:
+    value = str(os.environ.get(name, "")).strip()
+    if not value:
+        raise RuntimeError(f"Missing required runtime variable {name} in {ENV_PATH}")
+    return value
+
+
+def get_parse_sources_database_url() -> str:
+    return get_required_env("PARSE_SOURCES_DATABASE_URL")
+
+
 def _hardcoded_runtime_settings() -> dict[str, str]:
     return {
-        "redis_url": DEFAULT_REDIS_URL,
-        "database_url": DEFAULT_DATABASE_URL,
-        "work_input_dir": DEFAULT_WORK_INPUT_DIR,
+        "redis_url": get_required_env("REDIS_URL"),
+        "database_url": get_required_env("DATABASE_URL"),
+        "work_input_dir": WORK_INPUT_DIR,
     }
 
 
@@ -164,8 +195,13 @@ def save_settings(**updates: object | None) -> AppSettings:
     normalized = load_raw_config()
 
     for key, value in updates.items():
-        if key not in normalized or value is None:
+        if key not in normalized:
             continue
+
+        if value is None:
+            normalized[key] = ""
+            continue
+
         normalized[key] = value
 
     normalized = _normalize_config_data(normalized)
@@ -174,7 +210,7 @@ def save_settings(**updates: object | None) -> AppSettings:
         json.dumps(normalized, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
-    ensure_runtime_directories(DEFAULT_WORK_INPUT_DIR, DROPBOX_IMAGES_DIR)
+    ensure_runtime_directories(WORK_INPUT_DIR, DROPBOX_IMAGES_DIR)
     return reload_settings()
 
 
@@ -204,3 +240,6 @@ def build_public_config(
 def settings_as_dict(settings: AppSettings | None = None) -> dict[str, object]:
     resolved_settings = settings or get_settings()
     return asdict(resolved_settings)
+
+
+load_root_env()

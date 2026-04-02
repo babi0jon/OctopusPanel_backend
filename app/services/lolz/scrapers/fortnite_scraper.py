@@ -62,7 +62,6 @@ class FortniteScraper(BaseScraper):
             "description": build_description(listing_item, category_name=self.builder_category),
             "price": usd_price,
             "assigned_account": "",
-            "marketplace": self.target_marketplace,
             "marketplace_price": build_marketplace_price(usd_price, markup),
             "marketplace_category": self.builder_category,
         }

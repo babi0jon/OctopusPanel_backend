@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
-from typing import Any, Protocol, TypedDict
+from typing import Any, TypedDict
 
-from app.services.lolz.client import LoggerProtocol, LolzClient
+from app.services.lolz.client import LolzClient
 from app.services.lolz.scrapers.scraper_registry import create_scraper_for_url
 from utils.logger import get_logger
 
@@ -27,20 +28,6 @@ class LolzParseValidationError(LolzParseError):
 class ParseResult(TypedDict):
     rows: list[ParseRow]
     new_item_ids: list[str]
-
-
-class ParseFetcher(Protocol):
-    """Protocol for injected parse implementations."""
-
-    def parse(
-        self,
-        links_with_markup: LinksWithMarkup,
-        existing_item_ids: set[str],
-        on_item_accepted=None,
-        on_page_fetched=None,
-        collect_rows: bool = True,
-        max_accounts_per_link: int | None = None,
-    ) -> tuple[list[ParseRow], list[str]]: ...
 
 
 def _validate_links_file_path(links_file: str) -> str:
@@ -88,7 +75,7 @@ def _resolve_existing_item_ids(
     return set(existing_item_ids or ())
 
 
-def _resolve_logger(logger: LoggerProtocol | None) -> LoggerProtocol:
+def _resolve_logger(logger: logging.Logger | None) -> logging.Logger:
     return get_logger(__name__) if logger is None else logger
 
 
@@ -142,28 +129,11 @@ def parse_links_file(links_path: str) -> LinksWithMarkup:
         raise FileNotFoundError(f"Links file not found: {links_path}")
     return parse_links_text(path.read_text(encoding="utf-8"))
 
-
-def _parse_with_fetcher(
-    fetcher: ParseFetcher,
-    links_with_markup: LinksWithMarkup,
-    existing_item_ids: set[str],
-    max_accounts_per_link: int | None,
-) -> tuple[list[ParseRow], list[str]]:
-    parse_kwargs: dict[str, Any] = {
-        "links_with_markup": links_with_markup,
-        "existing_item_ids": existing_item_ids,
-        "collect_rows": True,
-    }
-    if max_accounts_per_link is not None:
-        parse_kwargs["max_accounts_per_link"] = max_accounts_per_link
-    return fetcher.parse(**parse_kwargs)
-
-
 def _parse_rows_with_detected_scrapers(
     links_with_markup: LinksWithMarkup,
     existing_item_ids: set[str],
     client: LolzClient,
-    logger: LoggerProtocol,
+    logger: logging.Logger,
     max_accounts_per_link: int | None,
 ) -> tuple[list[ParseRow], list[str]]:
     rows: list[ParseRow] = []
@@ -171,8 +141,9 @@ def _parse_rows_with_detected_scrapers(
 
     for url, markup in links_with_markup:
         scraper = create_scraper_for_url(url=url, client=client, logger=logger)
-        scraper_rows, scraper_new_item_ids = scraper.parse(
-            links_with_markup=[(url, markup)],
+        scraper_rows, scraper_new_item_ids = scraper.parse_link(
+            url=url,
+            markup=markup,
             existing_item_ids=existing_item_ids,
             collect_rows=True,
             max_accounts_per_link=max_accounts_per_link,
@@ -182,58 +153,21 @@ def _parse_rows_with_detected_scrapers(
 
     return rows, new_item_ids
 
-
-def _run_parse(
-    links_with_markup: LinksWithMarkup,
-    token: str,
-    existing_item_ids: set[str] | None = None,
-    client: LolzClient | None = None,
-    fetcher: ParseFetcher | None = None,
-    logger: LoggerProtocol | None = None,
-    max_accounts_per_link: int | None = None,
-) -> ParseResult:
-    resolved_links_with_markup = _validate_links_with_markup(links_with_markup)
-    resolved_max_accounts_per_link = _validate_max_accounts_per_link(
-        max_accounts_per_link
-    )
-    resolved_existing_item_ids = _resolve_existing_item_ids(existing_item_ids)
-
-    if fetcher is None:
-        rows, new_item_ids = _parse_rows_with_detected_scrapers(
-            links_with_markup=resolved_links_with_markup,
-            existing_item_ids=resolved_existing_item_ids,
-            client=_resolve_client(token=token, client=client),
-            logger=_resolve_logger(logger),
-            max_accounts_per_link=resolved_max_accounts_per_link,
-        )
-    else:
-        rows, new_item_ids = _parse_with_fetcher(
-            fetcher=fetcher,
-            links_with_markup=resolved_links_with_markup,
-            existing_item_ids=resolved_existing_item_ids,
-            max_accounts_per_link=resolved_max_accounts_per_link,
-        )
-
-    return {"rows": rows, "new_item_ids": new_item_ids}
-
-
 def parse_rows_once(
     links_file: str,
     token: str,
     existing_item_ids: set[str] | None = None,
     client: LolzClient | None = None,
-    fetcher: ParseFetcher | None = None,
-    logger: LoggerProtocol | None = None,
+    logger: logging.Logger | None = None,
     max_accounts_per_link: int | None = None,
 ) -> ParseResult:
     """Parse listing rows from a links file in one pass."""
 
-    return _run_parse(
+    return parse_rows_from_links(
         links_with_markup=parse_links_file(links_file),
         token=token,
         existing_item_ids=existing_item_ids,
         client=client,
-        fetcher=fetcher,
         logger=logger,
         max_accounts_per_link=max_accounts_per_link,
     )
@@ -244,18 +178,16 @@ def parse_rows_from_links(
     token: str,
     existing_item_ids: set[str] | None = None,
     client: LolzClient | None = None,
-    fetcher: ParseFetcher | None = None,
-    logger: LoggerProtocol | None = None,
+    logger: logging.Logger | None = None,
     max_accounts_per_link: int | None = None,
 ) -> ParseResult:
     """Parse listing rows from in-memory links in one pass."""
 
-    return _run_parse(
-        links_with_markup=links_with_markup,
-        token=token,
-        existing_item_ids=existing_item_ids,
-        client=client,
-        fetcher=fetcher,
-        logger=logger,
-        max_accounts_per_link=max_accounts_per_link,
+    rows, new_item_ids = _parse_rows_with_detected_scrapers(
+        links_with_markup=_validate_links_with_markup(links_with_markup),
+        existing_item_ids=_resolve_existing_item_ids(existing_item_ids),
+        client=_resolve_client(token=token, client=client),
+        logger=_resolve_logger(logger),
+        max_accounts_per_link=_validate_max_accounts_per_link(max_accounts_per_link),
     )
+    return {"rows": rows, "new_item_ids": new_item_ids}

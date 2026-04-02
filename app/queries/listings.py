@@ -3,49 +3,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session_maker
 from app.models import Listing, ListingStatus, ParseRunListing
-from app.shared_types import (
-    DEFAULT_MARKETPLACE,
-    G2G_MARKETPLACE,
-    MarketplaceListingData,
-    normalize_marketplace_name,
-)
+from app.shared_types import MarketplaceListingData
 
 
 POSTABLE_LISTING_STATUSES = (ListingStatus.parsed, ListingStatus.failed)
-MINECRAFT_ROW_DEFAULTS: dict[str, object] = {
-    "minecraft_id": "",
-    "minecraft_nickname": "",
-    "minecraft_nickname_length": 0,
-    "minecraft_country": "",
-    "minecraft_java": 0,
-    "minecraft_bedrock": 0,
-    "minecraft_can_change_nickname": 0,
-    "minecraft_next_username_change_at": 0,
-    "minecraft_created_at": 0,
-    "minecraft_hypixel_rank": "",
-    "minecraft_hypixel_level": 0,
-    "minecraft_hypixel_achievement": 0,
-    "minecraft_hypixel_last_login": 0,
-    "minecraft_hypixel_ban": 0,
-    "minecraft_hypixel_ban_reason": "",
-    "minecraft_hypixel_skyblock_level": 0,
-    "minecraft_hypixel_skyblock_net_worth": 0,
-    "minecraft_hypixel_skyblock_api_enabled": 0,
-    "minecraft_dungeons": 0,
-    "minecraft_legends": 0,
-    "minecraft_capes_count": 0,
-    "minecraft_subscription_name": "",
-    "minecraft_subscription_ends": 0,
-    "minecraft_subscription_auto_renew": 0,
-    "minecraft_email_reset_date": 0,
-    "minecraft_minecoins": 0,
-    "minecraft_has_paid_license": False,
-}
 
 
 async def list_listings_page(
@@ -53,19 +19,16 @@ async def list_listings_page(
     *,
     page: int,
     page_size: int,
-    marketplace: str | None,
     status: str | None,
     parse_run_id: int | None,
 ) -> tuple[list[Listing], int]:
     count_statement = _build_listings_count_statement(
-        marketplace=marketplace,
         status=status,
         parse_run_id=parse_run_id,
     )
     total = int((await db.execute(count_statement)).scalar_one())
 
     statement = _build_listings_select_statement(
-        marketplace=marketplace,
         status=status,
         parse_run_id=parse_run_id,
     )
@@ -95,7 +58,6 @@ async def list_parse_run_listings(
     db: AsyncSession,
     *,
     parse_run_id: int,
-    marketplace: str | None,
 ) -> list[Listing]:
     statement = select(Listing).join(
         ParseRunListing,
@@ -103,9 +65,6 @@ async def list_parse_run_listings(
     ).where(
         ParseRunListing.parse_run_id == parse_run_id,
     )
-    marketplace_clause = _build_marketplace_clause(marketplace)
-    if marketplace_clause is not None:
-        statement = statement.where(marketplace_clause)
     statement = statement.order_by(Listing.id.asc())
     return list((await db.execute(statement)).scalars().all())
 
@@ -254,12 +213,7 @@ async def persist_parse_results(*, parse_run_id: int, rows: list[dict[str, Any]]
         return created_count, updated_count
 
 
-async def load_postable_marketplace_listings(
-    *,
-    marketplace: str,
-    parse_run_id: int,
-) -> tuple[list[MarketplaceListingData], str]:
-    normalized_marketplace = normalize_marketplace_name(marketplace, default=DEFAULT_MARKETPLACE)
+async def load_postable_g2g_listings(*, parse_run_id: int) -> tuple[list[MarketplaceListingData], str]:
     async with async_session_maker() as session:
         statement = select(Listing).join(
             ParseRunListing,
@@ -269,18 +223,13 @@ async def load_postable_marketplace_listings(
             Listing.status.in_(POSTABLE_LISTING_STATUSES),
             func.trim(Listing.assigned_account) != "",
         )
-        marketplace_clause = _build_marketplace_clause(normalized_marketplace)
-        if marketplace_clause is not None:
-            statement = statement.where(marketplace_clause)
         statement = statement.order_by(Listing.id.asc())
         listings = list((await session.execute(statement)).scalars().all())
 
     if not listings:
-        raise ValueError(
-            f"No {normalized_marketplace} listings are assigned for parse run {parse_run_id}"
-        )
+        raise ValueError(f"No listings are assigned for parse run {parse_run_id}")
 
-    source_label = f"parse run {parse_run_id} ({normalized_marketplace})"
+    source_label = f"parse run {parse_run_id}"
     return [
         MarketplaceListingData(
             listing_id=int(listing.id),
@@ -292,47 +241,12 @@ async def load_postable_marketplace_listings(
             description=str(listing.description).strip(),
             parse_run_id=parse_run_id,
             price=str(listing.price).strip(),
-            marketplace=normalize_marketplace_name(listing.marketplace, default=DEFAULT_MARKETPLACE),
             assigned_account=str(listing.assigned_account).strip(),
             marketplace_price=str(listing.marketplace_price).strip(),
             marketplace_category=str(listing.marketplace_category).strip(),
-            minecraft_id=str(listing.minecraft_id).strip(),
-            minecraft_nickname=str(listing.minecraft_nickname).strip(),
-            minecraft_nickname_length=int(listing.minecraft_nickname_length),
-            minecraft_country=str(listing.minecraft_country).strip(),
-            minecraft_java=int(listing.minecraft_java),
-            minecraft_bedrock=int(listing.minecraft_bedrock),
-            minecraft_can_change_nickname=int(listing.minecraft_can_change_nickname),
-            minecraft_next_username_change_at=int(listing.minecraft_next_username_change_at),
-            minecraft_created_at=int(listing.minecraft_created_at),
-            minecraft_hypixel_rank=str(listing.minecraft_hypixel_rank).strip(),
-            minecraft_hypixel_level=int(listing.minecraft_hypixel_level),
-            minecraft_hypixel_achievement=int(listing.minecraft_hypixel_achievement),
-            minecraft_hypixel_last_login=int(listing.minecraft_hypixel_last_login),
-            minecraft_hypixel_ban=int(listing.minecraft_hypixel_ban),
-            minecraft_hypixel_ban_reason=str(listing.minecraft_hypixel_ban_reason).strip(),
-            minecraft_hypixel_skyblock_level=int(listing.minecraft_hypixel_skyblock_level),
-            minecraft_hypixel_skyblock_net_worth=int(listing.minecraft_hypixel_skyblock_net_worth),
-            minecraft_hypixel_skyblock_api_enabled=int(listing.minecraft_hypixel_skyblock_api_enabled),
-            minecraft_dungeons=int(listing.minecraft_dungeons),
-            minecraft_legends=int(listing.minecraft_legends),
-            minecraft_capes_count=int(listing.minecraft_capes_count),
-            minecraft_subscription_name=str(listing.minecraft_subscription_name).strip(),
-            minecraft_subscription_ends=int(listing.minecraft_subscription_ends),
-            minecraft_subscription_auto_renew=int(listing.minecraft_subscription_auto_renew),
-            minecraft_email_reset_date=int(listing.minecraft_email_reset_date),
-            minecraft_minecoins=int(listing.minecraft_minecoins),
-            minecraft_has_paid_license=bool(listing.minecraft_has_paid_license),
         )
         for index, listing in enumerate(listings, start=1)
     ], source_label
-
-
-async def load_postable_g2g_listings(*, parse_run_id: int) -> tuple[list[MarketplaceListingData], str]:
-    return await load_postable_marketplace_listings(
-        marketplace=G2G_MARKETPLACE,
-        parse_run_id=parse_run_id,
-    )
 
 
 async def get_listing_statuses_by_source_item_ids(
@@ -382,9 +296,6 @@ async def apply_posting_outcomes(outcomes: list[dict[str, Any]]) -> None:
             if listing is None:
                 continue
 
-            marketplace = outcome.get("marketplace")
-            if marketplace is not None:
-                listing.marketplace = str(marketplace)
             listing.status = ListingStatus(str(outcome["status"]).strip().lower())
             listing.synced_at = _utc_now_naive()
 
@@ -427,7 +338,6 @@ async def delete_listings_by_source_item_ids(source_item_ids: set[str]) -> int:
 
 def _build_listings_select_statement(
     *,
-    marketplace: str | None,
     status: str | None,
     parse_run_id: int | None,
 ):
@@ -436,12 +346,11 @@ def _build_listings_select_statement(
         statement = statement.join(ParseRunListing, ParseRunListing.listing_id == Listing.id).where(
             ParseRunListing.parse_run_id == parse_run_id
         )
-    return _apply_listing_filters(statement, marketplace=marketplace, status=status)
+    return _apply_listing_filters(statement, status=status)
 
 
 def _build_listings_count_statement(
     *,
-    marketplace: str | None,
     status: str | None,
     parse_run_id: int | None,
 ):
@@ -450,37 +359,20 @@ def _build_listings_count_statement(
         statement = statement.join(ParseRunListing, ParseRunListing.listing_id == Listing.id).where(
             ParseRunListing.parse_run_id == parse_run_id
         )
-    return _apply_listing_filters(statement, marketplace=marketplace, status=status)
+    return _apply_listing_filters(statement, status=status)
 
 
 def _apply_listing_filters(
     statement,
     *,
-    marketplace: str | None,
     status: str | None,
 ):
-    marketplace_clause = _build_marketplace_clause(marketplace)
-    if marketplace_clause is not None:
-        statement = statement.where(marketplace_clause)
     if status:
         statement = statement.where(Listing.status == ListingStatus(status))
     return statement
 
 
-def _build_marketplace_clause(marketplace: str | None):
-    normalized_marketplace = normalize_marketplace_name(marketplace)
-    if not normalized_marketplace:
-        return None
-    if normalized_marketplace == G2G_MARKETPLACE:
-        return or_(Listing.marketplace == "", Listing.marketplace == G2G_MARKETPLACE)
-    return Listing.marketplace == normalized_marketplace
-
-
 def _normalize_listing_row(*, row: dict[str, Any]) -> dict[str, Any]:
-    normalized_marketplace = normalize_marketplace_name(
-        row.get("marketplace") or row.get("Marketplace") or row.get("g2g_id"),
-        default=DEFAULT_MARKETPLACE,
-    )
     return {
         "source_item_id": str(row.get("source_item_id") or row.get("item_id") or "").strip(),
         "url": str(row.get("url") or "").strip(),
@@ -488,32 +380,14 @@ def _normalize_listing_row(*, row: dict[str, Any]) -> dict[str, Any]:
         "description": str(row.get("description") or "").strip(),
         "price": str(row.get("price") or "").strip(),
         "assigned_account": str(row.get("assigned_account") or "").strip(),
-        "marketplace": normalized_marketplace,
         "marketplace_price": str(
             row.get("marketplace_price") or row.get("Marketplace Price") or row.get("G2G Price") or ""
         ).strip(),
         "marketplace_category": str(
             row.get("marketplace_category") or row.get("Marketplace_category") or row.get("G2G_category") or ""
         ).strip(),
-        **_normalize_minecraft_row(row),
     }
 
 
 def _utc_now_naive() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
-
-
-def _normalize_minecraft_row(row: dict[str, Any]) -> dict[str, Any]:
-    normalized_row: dict[str, Any] = {}
-    for field_name, default_value in MINECRAFT_ROW_DEFAULTS.items():
-        raw_value = row.get(field_name, default_value)
-        if isinstance(default_value, bool):
-            normalized_row[field_name] = bool(raw_value)
-        elif isinstance(default_value, int):
-            try:
-                normalized_row[field_name] = int(raw_value)
-            except (TypeError, ValueError):
-                normalized_row[field_name] = default_value
-        else:
-            normalized_row[field_name] = str(raw_value or "").strip()
-    return normalized_row

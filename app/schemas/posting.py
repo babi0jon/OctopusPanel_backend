@@ -16,7 +16,6 @@ class ParseRunListingBatchItemOut(BaseModel):
     title: str
     description: str
     price: str
-    marketplace: str
     assigned_account: str
     marketplace_price: str
     marketplace_category: str
@@ -27,7 +26,6 @@ class ParseRunListingBatchItemOut(BaseModel):
 
 class ParseRunListingsBatchOut(BaseModel):
     parse_run_id: int
-    marketplace: str
     total: int
     items: list[ParseRunListingBatchItemOut]
 
@@ -60,7 +58,6 @@ class PostingValidationSummaryOut(BaseModel):
 
 class PostingValidationResponse(BaseModel):
     parse_run_id: int
-    marketplace: str
     ready_to_post: bool
     message: str
     summary: PostingValidationSummaryOut
@@ -76,7 +73,6 @@ class PostingOutcomeOut(BaseModel):
     status: ListingStatus
     reason: str
     title: str
-    marketplace: str
     marketplace_category: str
     error: str | None = None
     offer_id: str | None = None

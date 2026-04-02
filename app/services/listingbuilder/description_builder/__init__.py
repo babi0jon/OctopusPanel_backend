@@ -2,15 +2,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import cs, discord, fortnite, instagram, minecraft, roblox, steam
+from . import cs, fortnite, minecraft, roblox, steam
 
 
 _DESCRIPTION_BUILDERS = {
     "steam": steam.build_description,
     "fortnite": fortnite.build_description,
     "cs": cs.build_description,
-    "instagram": instagram.build_description,
-    "discord": discord.build_description,
     "roblox": roblox.build_description,
     "minecraft": minecraft.build_description,
 }

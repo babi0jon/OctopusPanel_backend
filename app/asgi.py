@@ -9,13 +9,12 @@ from fastapi.openapi.utils import get_openapi
 
 import app.models as app_models  # noqa: F401
 from app.api import config as config_router
-from app.api import g2g, jobs, listings, lolz, parse_runs, parse_sources, z2u
+from app.api import g2g, jobs, listings, lolz, parse_runs, parse_sources
 from app.arq_pool import create_arq_pool_or_fail_fast
 from app.config import get_settings
 from app.database import create_all_tables
 from app.paths import DROPBOX_IMAGES_DIR, ensure_runtime_directories
 from app.schemas.common import HealthResponse
-from app.services.z2u.session_manager.monitor import Z2USessionMonitor
 from app.sources_database import create_parse_sources_tables
 from utils.logger import get_logger, new_request_id, reset_request_id, set_request_id, setup_logging
 
@@ -35,9 +34,6 @@ async def lifespan(app: FastAPI):
 
         arq_pool = await create_arq_pool_or_fail_fast()
         app.state.arq_pool = arq_pool
-        z2u_session_monitor = Z2USessionMonitor()
-        await z2u_session_monitor.start()
-        app.state.z2u_session_monitor = z2u_session_monitor
         logger.info("Startup complete: db=ok sources_db=ok redis=ok dirs=ok")
     except Exception:
         logger.exception("API startup failed")
@@ -50,10 +46,6 @@ async def lifespan(app: FastAPI):
         if pool is not None:
             await pool.close()
             app.state.arq_pool = None
-        z2u_session_monitor = getattr(app.state, "z2u_session_monitor", None)
-        if z2u_session_monitor is not None:
-            await z2u_session_monitor.stop()
-            app.state.z2u_session_monitor = None
         logger.info("Shutdown complete")
 
 
@@ -159,7 +151,7 @@ async def request_logging_middleware(request: Request, call_next):
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=["http://localhost:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -168,7 +160,6 @@ app.add_middleware(
 app.include_router(config_router.router, prefix="/config", tags=["config"])
 app.include_router(lolz.router, prefix="/lolz", tags=["lolz"])
 app.include_router(g2g.router, prefix="/g2g", tags=["g2g"])
-app.include_router(z2u.router, prefix="/z2u", tags=["z2u"])
 app.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
 app.include_router(listings.router, prefix="/listings", tags=["listings"])
 app.include_router(parse_runs.router, prefix="/parse-runs", tags=["parse-runs"])

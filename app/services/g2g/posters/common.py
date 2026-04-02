@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.g2g.types import G2GListingData
-from app.shared_types import G2G_MARKETPLACE
 
 
 POSTED_STATUS = "posted"
@@ -25,7 +24,6 @@ def build_listing_outcome(
         "status": status,
         "reason": reason,
         "title": listing.title,
-        "marketplace": G2G_MARKETPLACE,
         "marketplace_category": listing.marketplace_category,
     }
     if error:

@@ -20,8 +20,6 @@ from app.schemas.jobs import (
     JobStatusResponse,
     JobType,
     ParseJobResult,
-    Z2UCleanupJobResult,
-    Z2UPostJobResult,
 )
 
 router = APIRouter()
@@ -73,8 +71,6 @@ def _parse_result(job_type: JobType | None, payload: dict | None, job_state: Job
         JobType.lolz_parse: ParseJobResult,
         JobType.g2g_post: G2GPostJobResult,
         JobType.g2g_cleanup: G2GCleanupJobResult,
-        JobType.z2u_cleanup: Z2UCleanupJobResult,
-        JobType.z2u_post: Z2UPostJobResult,
     }
     schema = schema_map.get(job_type)
     if schema is None:

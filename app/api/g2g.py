@@ -25,7 +25,6 @@ from app.schemas.posting import PostingValidationResponse
 from app.services.g2g.session_manager.cookie_loader import load_cookies_for_profile
 from app.services.g2g.session_manager.profile_info import load_profile_infos
 from app.services.posting import build_posting_validation
-from app.shared_types import G2G_MARKETPLACE
 from utils.logger import get_logger
 
 
@@ -99,7 +98,6 @@ async def validate_post(
         validation = await build_posting_validation(
             db,
             parse_run_id=request.parse_run_id,
-            marketplace=G2G_MARKETPLACE,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -126,7 +124,6 @@ async def start_post(
         validation = await build_posting_validation(
             db,
             parse_run_id=request.parse_run_id,
-            marketplace=G2G_MARKETPLACE,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

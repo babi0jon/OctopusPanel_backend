@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import httpx
-from utils.cookie_helper import normalize_g2g_cookie_file_key, read_cookie_entries, write_cookie_entries
+from utils.cookie_helper import read_cookie_entries, write_cookie_entries
 from utils.logger import get_logger
 
-from .auth_state import G2GAuthSnapshot, get_g2g_auth_state
+from .auth_state import G2GAuthSnapshot, extract_g2g_user_id_from_refresh_token, get_g2g_auth_state
 from .profile_info import G2GProfileInfo
 
 
@@ -54,7 +54,7 @@ class G2GSession:
         else:
             self.profile = G2GProfileInfo(seller_id=str(profile or "").strip())
 
-        self.profile_name = normalize_g2g_cookie_file_key(self.profile.seller_id)
+        self.profile_name = str(self.profile.seller_id or "").strip()
         self.state = get_g2g_auth_state(self.profile_name, cookie_path=cookie_path or self.profile.cookie_path)
         self.base_url = str(base_url).rstrip("/")
         self.timeout_sec = float(timeout_sec)
@@ -162,7 +162,7 @@ class G2GSession:
             refresh_token = _require_cookie_value(cookie_map, "refresh_token")
             active_device_token = _require_cookie_value(cookie_map, "active_device_token")
             long_lived_token = _require_cookie_value(cookie_map, "long_lived_token")
-            user_id = _extract_user_id(refresh_token)
+            user_id = extract_g2g_user_id_from_refresh_token(refresh_token, error_cls=G2GCookieError)
             logger.info(
                 "Loaded G2G cookie file: profile=%s cookie_path=%s proxy=%s cookie_entries=%s cookie_map=%s",
                 self.profile_name,
@@ -315,13 +315,6 @@ def _require_cookie_value(cookie_map: Mapping[str, str], cookie_name: str) -> st
     if not value:
         raise G2GCookieError(f"G2G cookie file is missing '{cookie_name}'")
     return value
-
-
-def _extract_user_id(refresh_token: str) -> str:
-    user_id = str(refresh_token or "").split(".", 1)[0].strip()
-    if not user_id:
-        raise G2GCookieError("refresh_token does not contain a user_id prefix")
-    return user_id
 
 
 def _require_payload_value(payload: Mapping[str, Any], key: str) -> str:

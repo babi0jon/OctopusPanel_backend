@@ -1,6 +1,7 @@
 import json
 import time
-from typing import Any, Protocol
+from threading import Lock
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -11,27 +12,14 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 DEFAULT_LOLZ_BASE_URLS = ("https://prod-api.lzt.market",)
+DEFAULT_LOLZ_REQUEST_HEADERS = {
+    "Accept": "application/json",
+    "User-Agent": "OctopusRelister/1.0",
+}
+LOLZ_GLOBAL_REQUEST_MIN_INTERVAL_SEC = 0.5
+LOLZ_CATEGORY_SEARCH_MIN_INTERVAL_SEC = 3.0
 
 QueryParams = dict[str, Any]
-
-
-class LolzMarketClientProtocol(Protocol):
-    """Structural interface that any LOLZ market client must implement."""
-
-    def get_market_page(self, path: str, params: QueryParams | None, page: int) -> dict[str, Any]: ...
-    def get_item(
-        self,
-        item_id: str | int,
-        currency: str | None = None,
-        extra_params: QueryParams | None = None,
-    ) -> dict[str, Any]: ...
-
-
-class LoggerProtocol(Protocol):
-    """Minimal logger interface used by LOLZ scrapers."""
-
-    def info(self, msg: object, *args: object) -> None: ...
-    def warning(self, msg: object, *args: object) -> None: ...
 
 
 class LolzClientError(RuntimeError):
@@ -87,14 +75,14 @@ def normalize_lolz_item_id(item_id: str | int) -> str:
 
 
 class LolzClient:
-    global_request_min_interval_sec = 0.5
-    category_search_min_interval_sec = 3.0
+    global_request_min_interval_sec = LOLZ_GLOBAL_REQUEST_MIN_INTERVAL_SEC
+    category_search_min_interval_sec = LOLZ_CATEGORY_SEARCH_MIN_INTERVAL_SEC
 
     def __init__(
         self,
         api_key: str,
         base_urls: list[str] | None = None,
-        timeout: int = 25,
+        timeout: float = 25.0,
     ) -> None:
         normalized_key = normalize_lolz_api_key(api_key)
 
@@ -102,6 +90,7 @@ class LolzClient:
 
         self.api_key = normalized_key
         self.timeout = timeout
+        self._throttle_lock = Lock()
         self._last_any_request_at = 0.0
         self._last_search_request_at = 0.0
         logger.info(
@@ -128,30 +117,29 @@ class LolzClient:
         params[key] = value
         return params
 
-    @staticmethod
-    def _build_headers() -> dict[str, str]:
-        return {
-            "Accept": "application/json",
-            "User-Agent": "OctopusRelister/1.0",
-        }
+    def _build_headers(self) -> dict[str, str]:
+        headers = dict(DEFAULT_LOLZ_REQUEST_HEADERS)
+        headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     def _throttle_before_request(self, is_category_search: bool) -> None:
-        now = time.monotonic()
-        next_allowed_at = self._last_any_request_at + self.global_request_min_interval_sec
+        with self._throttle_lock:
+            now = time.monotonic()
+            next_allowed_at = self._last_any_request_at + self.global_request_min_interval_sec
 
-        if is_category_search:
-            search_allowed_at = (
-                self._last_search_request_at + self.category_search_min_interval_sec
-            )
-            next_allowed_at = max(next_allowed_at, search_allowed_at)
+            if is_category_search:
+                search_allowed_at = (
+                    self._last_search_request_at + self.category_search_min_interval_sec
+                )
+                next_allowed_at = max(next_allowed_at, search_allowed_at)
 
-        if next_allowed_at > now:
-            time.sleep(next_allowed_at - now)
+            if next_allowed_at > now:
+                time.sleep(next_allowed_at - now)
 
-        request_started_at = time.monotonic()
-        self._last_any_request_at = request_started_at
-        if is_category_search:
-            self._last_search_request_at = request_started_at
+            request_started_at = time.monotonic()
+            self._last_any_request_at = request_started_at
+            if is_category_search:
+                self._last_search_request_at = request_started_at
 
     def _request_text(
         self,
@@ -167,7 +155,6 @@ class LolzClient:
         for base_url in self.base_urls:
             url = self._build_url(base_url=base_url, path=path, params=params)
             request_headers = self._build_headers()
-            request_headers["Authorization"] = f"Bearer {self.api_key}"
             logger.info(
                 "LOLZ request: url=%s path=%s params=%s is_category_search=%s",
                 url,

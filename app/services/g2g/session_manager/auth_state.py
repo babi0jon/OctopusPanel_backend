@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from utils.cookie_helper import normalize_g2g_cookie_file_key, resolve_g2g_cookie_path
+from utils.cookie_helper import resolve_g2g_cookie_path
 
 
 @dataclass(frozen=True)
@@ -109,26 +109,26 @@ _STATE_REGISTRY_LOCK = threading.Lock()
 
 
 def get_g2g_auth_state(profile_name: str, cookie_path: str | Path | None = None) -> G2GAuthState:
-    normalized_profile_name = normalize_g2g_cookie_file_key(str(profile_name or "").strip())
+    profile_name = str(profile_name or "").strip()
     resolved_cookie_path = (
         Path(cookie_path).resolve()
         if cookie_path is not None
-        else resolve_g2g_cookie_path(normalized_profile_name).resolve()
+        else resolve_g2g_cookie_path(profile_name).resolve()
     )
 
     with _STATE_REGISTRY_LOCK:
-        state = _STATE_REGISTRY.get(normalized_profile_name)
+        state = _STATE_REGISTRY.get(profile_name)
         if state is None:
             state = G2GAuthState(
-                profile_name=normalized_profile_name,
+                profile_name=profile_name,
                 cookie_path=resolved_cookie_path,
             )
-            _STATE_REGISTRY[normalized_profile_name] = state
+            _STATE_REGISTRY[profile_name] = state
             return state
 
         if state.cookie_path != resolved_cookie_path:
             raise ValueError(
-                f"G2G auth state for profile '{normalized_profile_name}' is already bound to "
+                f"G2G auth state for profile '{profile_name}' is already bound to "
                 f"{state.cookie_path} and cannot be rebound to {resolved_cookie_path}"
             )
         return state
@@ -142,3 +142,14 @@ def reset_g2g_auth_state(profile_name: str, cookie_path: str | Path | None = Non
 def clear_g2g_auth_state_registry() -> None:
     with _STATE_REGISTRY_LOCK:
         _STATE_REGISTRY.clear()
+
+
+def extract_g2g_user_id_from_refresh_token(
+    refresh_token: str,
+    *,
+    error_cls: type[Exception] = ValueError,
+) -> str:
+    user_id = str(refresh_token or "").split(".", 1)[0].strip()
+    if not user_id:
+        raise error_cls("refresh_token does not contain a user_id prefix")
+    return user_id

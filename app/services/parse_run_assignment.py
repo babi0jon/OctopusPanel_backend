@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.queries.listings import list_parse_run_listings
 from app.services.g2g.session_manager.profile_info import load_profile_infos as load_g2g_profile_infos
-from app.services.z2u.session_manager.profile_info import load_profile_infos as load_z2u_profile_infos
 
 
 @dataclass(frozen=True)
@@ -31,7 +30,6 @@ async def assign_parse_run_listings(
     listings = await list_parse_run_listings(
         db,
         parse_run_id=parse_run_id,
-        marketplace=None,
     )
     if not listings:
         raise LookupError(f"No listings were found for parse run {parse_run_id}")
@@ -72,23 +70,13 @@ async def assign_parse_run_listings(
 
 
 async def _load_universal_account_ids() -> list[str]:
-    g2g_profiles, z2u_profiles = await asyncio.gather(
-        asyncio.to_thread(load_g2g_profile_infos),
-        asyncio.to_thread(load_z2u_profile_infos),
-    )
+    g2g_profiles = await asyncio.to_thread(load_g2g_profile_infos)
 
     account_ids: list[str] = []
     seen_ids: set[str] = set()
 
     for profile in g2g_profiles:
         account_id = str(profile.seller_id or "").strip()
-        if not account_id or account_id in seen_ids:
-            continue
-        seen_ids.add(account_id)
-        account_ids.append(account_id)
-
-    for profile in z2u_profiles:
-        account_id = str(profile.username or "").strip()
         if not account_id or account_id in seen_ids:
             continue
         seen_ids.add(account_id)

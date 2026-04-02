@@ -7,10 +7,10 @@ from urllib.parse import quote
 from app.services.shared_profiles import (
     SharedProfileRow,
     get_default_profile_info_path as get_shared_profile_info_path,
-    load_profiles_for_platform,
+    load_profiles,
     upsert_profile,
 )
-from utils.cookie_helper import normalize_g2g_cookie_file_key, resolve_g2g_cookie_path
+from utils.cookie_helper import resolve_g2g_cookie_path
 
 
 PROFILE_INFO_PATH = get_shared_profile_info_path()
@@ -59,7 +59,7 @@ def load_profile_infos(path: Path | None = None) -> list[G2GProfileInfo]:
             username=row.username,
             status=row.status,
         )
-        for row in load_profiles_for_platform("g2g", path=path)
+        for row in load_profiles(path=path)
     ]
 
 
@@ -68,7 +68,7 @@ def load_profile_ids(path: Path | None = None) -> list[str]:
 
 
 def get_profile_info(seller_id: str, path: Path | None = None) -> G2GProfileInfo:
-    normalized_seller_id = normalize_g2g_cookie_file_key(str(seller_id or "").strip())
+    normalized_seller_id = str(seller_id or "").strip()
     for profile in load_profile_infos(path):
         if profile.seller_id == normalized_seller_id:
             return profile
@@ -85,7 +85,6 @@ def upsert_profile_info(
 ) -> bool:
     return upsert_profile(
         SharedProfileRow(
-            platform="g2g",
             username=str(username or "").strip(),
             g2g_id=str(seller_id or "").strip(),
             proxy=str(proxy_raw or "").strip(),

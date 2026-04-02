@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db_session
@@ -9,7 +9,6 @@ from app.schemas.common import ErrorResponse
 from app.schemas.parse_runs import ParseRunAssignmentOut, ParseRunAssignmentRequest
 from app.schemas.posting import ParseRunListingBatchItemOut, ParseRunListingsBatchOut
 from app.services.parse_run_assignment import assign_parse_run_listings
-from app.shared_types import MarketplaceName
 
 
 router = APIRouter()
@@ -56,23 +55,20 @@ async def assign_parse_run(
 )
 async def list_parse_run_batch(
     parse_run_id: int,
-    marketplace: MarketplaceName = Query(..., description="Target marketplace: g2g or z2u."),
     db: AsyncSession = Depends(get_db_session),
 ) -> ParseRunListingsBatchOut:
     listings = await list_parse_run_listings(
         db,
         parse_run_id=parse_run_id,
-        marketplace=marketplace.value,
     )
     if not listings:
         raise HTTPException(
             status_code=404,
-            detail=f"No {marketplace.value} listings were found for parse run {parse_run_id}",
+            detail=f"No listings were found for parse run {parse_run_id}",
         )
 
     return ParseRunListingsBatchOut(
         parse_run_id=parse_run_id,
-        marketplace=marketplace.value,
         total=len(listings),
         items=[
             ParseRunListingBatchItemOut(
@@ -84,7 +80,6 @@ async def list_parse_run_batch(
                 title=str(listing.title).strip(),
                 description=str(listing.description).strip(),
                 price=str(listing.price).strip(),
-                marketplace=marketplace.value,
                 assigned_account=str(listing.assigned_account).strip(),
                 marketplace_price=str(listing.marketplace_price).strip(),
                 marketplace_category=str(listing.marketplace_category),

@@ -39,11 +39,10 @@ def cleanup_octopus_db() -> None:
             "listings",
             "parse_runs",
             "job_logs",
-            "z2u_cleanup_settings",
         ):
             if has_table(conn, table_name):
                 conn.execute(f"DELETE FROM {table_name}")
-        reset_sequence(conn, ["parse_runs", "listings", "job_logs", "z2u_cleanup_settings"])
+        reset_sequence(conn, ["parse_runs", "listings", "job_logs"])
 
 
 def cleanup_parse_sources_db() -> None:

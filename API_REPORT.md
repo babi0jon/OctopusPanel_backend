@@ -21,15 +21,16 @@
 - `POST /lolz/parse`
 - `GET /lolz/parse-runs`
 - `POST /g2g/cleanup`
+- `POST /g2g/post/validate`
 - `POST /g2g/post`
 - `POST /g2g/cookies/load`
 - `GET /g2g/configured-profiles`
-- `POST /z2u/post`
-- `POST /z2u/cookies/load`
-- `GET /z2u/configured-profiles`
 - `GET /jobs/{job_id}`
 - `GET /listings`
+- `PATCH /listings/bulk`
 - `PATCH /listings/{listing_id}`
+- `PATCH /parse-runs/{parse_run_id}/assignments`
+- `GET /parse-runs/{parse_run_id}/listings`
 
 ## Parse Sources
 
@@ -137,24 +138,31 @@ Query params:
 - `page`
 - `page_size`
 - `parse_run_id` (filters to listings that were included in that parse run)
-- `marketplace` (`g2g`, `z2u`)
 - `status` (`parsed`, `posted`, `failed`)
 
 ### `PATCH /listings/{listing_id}`
 
 Manual partial update of one listing row.
 
+Listing payloads use:
+
+- `assigned_account`
+- `marketplace_price`
+- `marketplace_category`
+- `status`
+
+There is no top-level `marketplace` field on listing responses.
+
 ## Posting
+
+### `POST /g2g/post/validate`
+
+- validates a parse run before posting
+- returns `ready_to_post`, `message`, `summary`, and per-listing `items`
 
 ### `POST /g2g/post`
 
 - posts rows for `g2g`
-- uses rows with status `parsed` or `failed`
-- skips `posted`
-
-### `POST /z2u/post`
-
-- posts rows for `z2u`
 - uses rows with status `parsed` or `failed`
 - skips `posted`
 

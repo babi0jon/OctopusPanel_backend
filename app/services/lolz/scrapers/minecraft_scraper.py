@@ -49,20 +49,45 @@ class MinecraftScraper(BaseScraper):
     builder_category = "minecraft"
     log_label = "Minecraft accounts"
 
-    def _build_listing_row(self, item_id: str, item: dict[str, Any], markup: float) -> dict[str, Any]:
+    @staticmethod
+    def _is_supported_market_item(item: dict[str, Any]) -> bool:
+        return _to_int_value(item.get("minecraft_java")) > 0
+
+    def _should_skip_item(self, item_id: str, item: dict[str, Any]) -> bool:
+        if self._is_supported_market_item(item):
+            return False
+        self.logger.info(
+            "Skipping unsupported Minecraft item: item_id=%s minecraft_java=%s "
+            "minecraft_bedrock=%s minecraft_subscription_name=%r minecraftHasPaidLicense=%s",
+            item_id,
+            item.get("minecraft_java"),
+            item.get("minecraft_bedrock"),
+            str(item.get("minecraft_subscription_name") or "").strip(),
+            item.get("minecraftHasPaidLicense"),
+        )
+        return True
+
+    def _build_listing_row(
+        self,
+        item_id: str,
+        item: dict[str, Any],
+        markup: float,
+    ) -> dict[str, Any]:
         usd_price, listing_url, detailed_item_data = self._load_item_details(item_id)
         listing_item = self._merge_listing_item(item, detailed_item_data)
         listing_item["itemLink"] = listing_url
+        minecraft_fields = _build_minecraft_fields(listing_item)
+        normalized_item = dict(listing_item)
+        normalized_item.update(minecraft_fields)
         row = {
             "source_item_id": item_id,
             "url": listing_url,
-            "title": build_title(listing_item, category_name=self.builder_category),
-            "description": build_description(listing_item, category_name=self.builder_category),
+            "title": build_title(normalized_item, category_name=self.builder_category),
+            "description": build_description(normalized_item, category_name=self.builder_category),
             "price": usd_price,
             "assigned_account": "",
-            "marketplace": self.target_marketplace,
             "marketplace_price": build_marketplace_price(usd_price, markup),
             "marketplace_category": self.builder_category,
         }
-        row.update(_build_minecraft_fields(listing_item))
+        row.update(minecraft_fields)
         return row

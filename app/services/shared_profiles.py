@@ -4,17 +4,13 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path
 
-from utils.cookie_helper import normalize_cookie_key
-
 
 PROFILE_INFO_PATH = Path(__file__).resolve().parents[2] / "data" / "profile-info.txt"
-PROFILE_INFO_HEADER = ("Platform", "Username", "G2G ID", "Proxy", "Status")
-SUPPORTED_PLATFORMS = frozenset({"g2g", "z2u"})
+PROFILE_INFO_HEADER = ("Username", "G2G ID", "Proxy", "Status")
 
 
 @dataclass(frozen=True)
 class SharedProfileRow:
-    platform: str
     username: str
     g2g_id: str
     proxy: str
@@ -39,15 +35,10 @@ def load_profiles(*, path: Path | None = None) -> list[SharedProfileRow]:
     header = tuple(str(value or "").replace("\ufeff", "").strip() for value in rows[0])
     if header != PROFILE_INFO_HEADER:
         raise ValueError(
-            "Invalid profile info header. Expected: Platform;Username;G2G ID;Proxy;Status"
+            "Invalid profile info header. Expected: Username;G2G ID;Proxy;Status"
         )
 
     return [_build_row(raw_row) for raw_row in rows[1:] if raw_row and any(str(value or "").strip() for value in raw_row)]
-
-
-def load_profiles_for_platform(platform: str, *, path: Path | None = None) -> list[SharedProfileRow]:
-    normalized_platform = _normalize_platform(platform)
-    return [row for row in load_profiles(path=path) if row.platform == normalized_platform]
 
 
 def upsert_profile(row: SharedProfileRow, *, path: Path | None = None) -> bool:
@@ -81,7 +72,7 @@ def write_profiles(rows: list[SharedProfileRow], *, path: Path | None = None) ->
         writer = csv.writer(handle, delimiter=";", lineterminator="\n")
         writer.writerow(PROFILE_INFO_HEADER)
         for row in normalized_rows:
-            writer.writerow([row.platform, row.username, row.g2g_id, row.proxy, row.status])
+            writer.writerow([row.username, row.g2g_id, row.proxy, row.status])
 
 
 def _build_row(raw_row: list[str]) -> SharedProfileRow:
@@ -91,10 +82,9 @@ def _build_row(raw_row: list[str]) -> SharedProfileRow:
     if len(normalized_row) > len(PROFILE_INFO_HEADER):
         raise ValueError("Invalid profile info row: too many columns")
 
-    platform, username, g2g_id, proxy, status = normalized_row
+    username, g2g_id, proxy, status = normalized_row
     return _validate_row(
         SharedProfileRow(
-            platform=platform,
             username=username,
             g2g_id=g2g_id,
             proxy=proxy,
@@ -104,8 +94,7 @@ def _build_row(raw_row: list[str]) -> SharedProfileRow:
 
 
 def _validate_row(row: SharedProfileRow) -> SharedProfileRow:
-    platform = _normalize_platform(row.platform)
-    username = normalize_cookie_key(str(row.username or "").strip(), label="Username")
+    username = str(row.username or "").strip()
     g2g_id = str(row.g2g_id or "").strip()
     proxy = str(row.proxy or "").strip()
     status = str(row.status or "").strip()
@@ -113,37 +102,13 @@ def _validate_row(row: SharedProfileRow) -> SharedProfileRow:
     if not status:
         raise ValueError("Status is required")
 
-    if platform == "g2g":
-        normalized_g2g_id = normalize_cookie_key(g2g_id, label="G2G ID")
-        return SharedProfileRow(
-            platform=platform,
-            username=username,
-            g2g_id=normalized_g2g_id,
-            proxy=proxy,
-            status=status,
-        )
-
-    if g2g_id:
-        raise ValueError("Z2U rows must have empty G2G ID")
-    if proxy:
-        raise ValueError("Z2U rows must have empty Proxy")
     return SharedProfileRow(
-        platform=platform,
         username=username,
-        g2g_id="",
-        proxy="",
+        g2g_id=g2g_id,
+        proxy=proxy,
         status=status,
     )
 
 
-def _normalize_platform(platform: str) -> str:
-    normalized_platform = str(platform or "").strip().lower()
-    if normalized_platform not in SUPPORTED_PLATFORMS:
-        raise ValueError("Platform must be 'g2g' or 'z2u'")
-    return normalized_platform
-
-
-def _row_key(row: SharedProfileRow) -> tuple[str, str]:
-    if row.platform == "g2g":
-        return (row.platform, row.g2g_id)
-    return (row.platform, row.username)
+def _row_key(row: SharedProfileRow) -> str:
+    return row.g2g_id

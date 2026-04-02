@@ -14,7 +14,6 @@ from app.services.posting import PostingValidationResult
 def build_validation_response(validation: PostingValidationResult) -> PostingValidationResponse:
     return PostingValidationResponse(
         parse_run_id=validation.parse_run_id,
-        marketplace=validation.marketplace,
         ready_to_post=validation.ready_to_post,
         message=validation.message,
         summary=PostingValidationSummaryOut(
