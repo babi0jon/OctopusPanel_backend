@@ -40,9 +40,6 @@ class G2GPostJobResult(BaseModel):
     source_file: str
     total_listings: int
     posted_listings: int
-    failed_missing_g2g_category: int
-    failed_unknown_g2g_category: int
-    failed_unimplemented_g2g_category: int
     failed_missing_profile: int
     failed_listings: int
     profiles_used: int
@@ -50,23 +47,27 @@ class G2GPostJobResult(BaseModel):
     listing_outcomes: list[PostingOutcomeOut] = Field(default_factory=list)
 
 
+class G2GCleanupAccountRow(BaseModel):
+    username: str
+    profile_id: str
+    checked: int
+    kept: int
+    deleted: int
+    failed_deletions: int
+    status: str
+    error: str | None = None
+
+
 class G2GCleanupJobResult(BaseModel):
     profiles_processed: int
     profiles_failed: int
-    total_offers_seen: int
-    offers_with_parsed_item_id: int
-    offers_marked_for_removal: int
-    offers_deleted: int
-    offers_delete_failed: int
-    offers_kept: int
-    offers_skipped_parse_error: int
-    offers_skipped_lolz_error: int
-    offers_scanned: int
-    offers_removed: int
-    db_rows_deleted: int
-    offers_skipped_no_item_id: int
-    offers_skipped_g2g_error: int
+    checked: int
+    kept: int
+    deleted: int
+    failed_deletions: int
+    next_run_at: datetime | None = None
     errors: list[str] = Field(default_factory=list)
+    account_rows: list[G2GCleanupAccountRow] = Field(default_factory=list)
 
 
 JobResult = ParseJobResult | G2GPostJobResult | G2GCleanupJobResult
@@ -80,3 +81,10 @@ class JobStatusResponse(BaseModel):
     error: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+
+class ActiveJobResponse(BaseModel):
+    job_id: str | None = None
+    job_type: JobType
+    status: JobState
+    started_at: datetime | None = None

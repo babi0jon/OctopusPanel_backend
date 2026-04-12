@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ListingStatus
 from app.queries.listings import POSTABLE_LISTING_STATUSES, list_parse_run_listings
-from app.services.g2g.posters.poster_registry import IMPLEMENTED_API_CATEGORIES, KNOWN_CATEGORIES
+from app.services.g2g.posters.poster_registry import KNOWN_CATEGORIES
 from app.services.g2g.session_manager.profile_info import load_profile_infos as load_g2g_profile_infos
 
 
@@ -33,6 +33,15 @@ class PostingValidationItem:
 
 
 @dataclass(frozen=True)
+class PostingValidationAccountRow:
+    username: str
+    profile_id: str
+    total_listings: int
+    ready_listings: int
+    invalid_listings: int
+
+
+@dataclass(frozen=True)
 class PostingValidationResult:
     parse_run_id: int
     ready_to_post: bool
@@ -43,6 +52,7 @@ class PostingValidationResult:
     invalid_listings: int
     skipped_listings: int
     items: tuple[PostingValidationItem, ...]
+    account_rows: tuple[PostingValidationAccountRow, ...]
 
 
 @dataclass(frozen=True)
@@ -59,7 +69,7 @@ class _MarketplaceValidationContext:
     accounts_with_cookie_file: frozenset[str]
     session_alive_by_account: dict[str, bool | None]
     supported_categories: frozenset[str]
-    implemented_categories: frozenset[str]
+    username_by_account: dict[str, str]
 
 
 async def build_posting_validation(
@@ -135,6 +145,7 @@ async def build_posting_validation(
         invalid_listings=invalid_listings,
         skipped_listings=skipped_listings,
         items=tuple(items),
+        account_rows=_build_account_rows(items, context),
     )
 
 
@@ -169,7 +180,47 @@ async def _load_validation_context() -> _MarketplaceValidationContext:
         accounts_with_cookie_file=accounts_with_cookie_file,
         session_alive_by_account={},
         supported_categories=frozenset(KNOWN_CATEGORIES),
-        implemented_categories=frozenset(IMPLEMENTED_API_CATEGORIES),
+        username_by_account={
+            profile.seller_id: str(profile.username or "").strip()
+            for profile in profiles
+        },
+    )
+
+
+def _build_account_rows(
+    items: list[PostingValidationItem],
+    context: _MarketplaceValidationContext,
+) -> tuple[PostingValidationAccountRow, ...]:
+    counts_by_account: dict[str, dict[str, int]] = {}
+
+    for item in items:
+        account_name = str(item.assigned_account).strip()
+        if not account_name:
+            continue
+
+        counts = counts_by_account.setdefault(
+            account_name,
+            {
+                "total": 0,
+                "ready": 0,
+                "invalid": 0,
+            },
+        )
+        counts["total"] += 1
+        if item.ready_to_post:
+            counts["ready"] += 1
+        elif item.eligible_for_posting:
+            counts["invalid"] += 1
+
+    return tuple(
+        PostingValidationAccountRow(
+            username=context.username_by_account.get(account_name, ""),
+            profile_id=account_name,
+            total_listings=counts["total"],
+            ready_listings=counts["ready"],
+            invalid_listings=counts["invalid"],
+        )
+        for account_name, counts in sorted(counts_by_account.items())
     )
 
 
@@ -232,13 +283,6 @@ def _validate_listing_values(
             PostingValidationIssue(
                 code="unsupported_marketplace_category",
                 message=f"Category '{marketplace_category}' is not supported for posting.",
-            )
-        )
-    elif category_name not in context.implemented_categories:
-        issues.append(
-            PostingValidationIssue(
-                code="unimplemented_marketplace_category",
-                message=f"Category '{category_name}' is not implemented for posting yet.",
             )
         )
 

@@ -17,6 +17,7 @@ class LolzParseRequest(BaseModel):
         ge=1,
         description="Maximum number of accepted accounts to collect from each enabled LOLZ source link.",
     )
+    selected_categories: list[str] | None = None
 
 
 class ParseRunOut(BaseModel):

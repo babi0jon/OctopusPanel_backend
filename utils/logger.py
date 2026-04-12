@@ -53,6 +53,13 @@ def setup_logging(level: int | str = logging.INFO) -> None:
         logger.addHandler(handler)
         logger.propagate = False
 
+    for logger_name in ("httpx", "httpcore"):
+        logger = logging.getLogger(logger_name)
+        logger.handlers.clear()
+        logger.setLevel(logging.WARNING)
+        logger.addHandler(handler)
+        logger.propagate = False
+
     _logging_configured = True
 
 

@@ -63,35 +63,36 @@ class CleanupStats:
     profiles_processed: int = 0
     profiles_failed: int = 0
     total_offers_seen: int = 0
-    offers_with_parsed_item_id: int = 0
-    offers_marked_for_removal: int = 0
     offers_deleted: int = 0
     offers_delete_failed: int = 0
     offers_kept: int = 0
-    offers_skipped_parse_error: int = 0
-    offers_skipped_lolz_error: int = 0
-    db_rows_deleted: int = 0
     errors: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "profiles_processed": self.profiles_processed,
             "profiles_failed": self.profiles_failed,
-            "total_offers_seen": self.total_offers_seen,
-            "offers_with_parsed_item_id": self.offers_with_parsed_item_id,
-            "offers_marked_for_removal": self.offers_marked_for_removal,
-            "offers_deleted": self.offers_deleted,
-            "offers_delete_failed": self.offers_delete_failed,
-            "offers_kept": self.offers_kept,
-            "offers_skipped_parse_error": self.offers_skipped_parse_error,
-            "offers_skipped_lolz_error": self.offers_skipped_lolz_error,
-            "offers_scanned": self.total_offers_seen,
-            "offers_removed": self.offers_deleted,
-            "db_rows_deleted": self.db_rows_deleted,
-            "offers_skipped_no_item_id": self.offers_skipped_parse_error,
-            "offers_skipped_g2g_error": self.offers_delete_failed,
-            "errors": self.errors,
+            "checked": self.total_offers_seen,
+            "kept": self.offers_kept,
+            "deleted": self.offers_deleted,
+            "failed_deletions": self.offers_delete_failed,
         }
+        if self.errors:
+            payload["errors"] = self.errors
+        return payload
+
+
+def _build_account_row(profile: G2GProfileInfo, stats: CleanupStats) -> dict[str, Any]:
+    return {
+        "username": str(profile.username or "").strip(),
+        "profile_id": str(profile.seller_id).strip(),
+        "checked": stats.total_offers_seen,
+        "kept": stats.offers_kept,
+        "deleted": stats.offers_deleted,
+        "failed_deletions": stats.offers_delete_failed,
+        "status": "failed" if stats.profiles_failed > 0 else "cleaned",
+        "error": "; ".join(stats.errors).strip() or None,
+    }
 
 
 async def _classify_offer(
@@ -148,7 +149,6 @@ async def _cleanup_single_profile(
                 page_skip_parse = 0
                 page_skip_lolz = 0
                 page_deleted = 0
-                page_db_deleted = 0
                 stats.total_offers_seen += len(page_offers)
                 logger.info(f"Checking page {page_number} of {total_pages}.")
 
@@ -159,9 +159,7 @@ async def _cleanup_single_profile(
                     if delete_all:
                         parsed_item_id = extract_offer_id_from_description(offer.description)
                         if parsed_item_id is not None:
-                            stats.offers_with_parsed_item_id += 1
                             removable_source_item_ids_by_offer_id[offer.offer_id] = str(parsed_item_id)
-                        stats.offers_marked_for_removal += 1
                         page_removed += 1
                         removable_by_cache_key.setdefault(offer.cache_key, []).append(offer.offer_id)
                         _log_offer_decision(offer, parsed_item_id, "Remove")
@@ -171,15 +169,10 @@ async def _cleanup_single_profile(
 
                         action, offer_obj, item_id, item_state = await _classify_offer(offer, lolz_checker)
 
-                        if item_id is not None:
-                            stats.offers_with_parsed_item_id += 1
-
                         if action == "skip_parse":
-                            stats.offers_skipped_parse_error += 1
                             page_skip_parse += 1
                             logger.info(f"Skip: could not find LOLZ id | G2G {offer_obj.offer_id}")
                         elif action == "skip_lolz":
-                            stats.offers_skipped_lolz_error += 1
                             page_skip_lolz += 1
                             logger.info(f"Skip: LOLZ request failed | LOLZ {item_id or ''} | G2G {offer_obj.offer_id}")
                         elif action == "keep":
@@ -187,7 +180,6 @@ async def _cleanup_single_profile(
                             page_kept += 1
                             _log_offer_decision(offer_obj, item_id, "Keep")
                         elif action == "remove":
-                            stats.offers_marked_for_removal += 1
                             page_removed += 1
                             removable_by_cache_key.setdefault(offer_obj.cache_key, []).append(offer_obj.offer_id)
                             if item_id is not None:
@@ -206,7 +198,7 @@ async def _cleanup_single_profile(
                     deleted_count, failed_count, deleted_offer_ids = await g2g_client.remove_offer_groups(
                         offers_context=offers_context,
                         grouped_offer_ids=removable_by_cache_key,
-                        batch_size=1,
+                        batch_size=20,
                     )
                     stats.offers_deleted += deleted_count
                     stats.offers_delete_failed += failed_count
@@ -217,13 +209,10 @@ async def _cleanup_single_profile(
                         if offer_id in removable_source_item_ids_by_offer_id
                     }
                     await _cleanup_deleted_fortnite_dropbox_images(deleted_source_item_ids)
-                    page_db_deleted = await delete_listings_by_source_item_ids(deleted_source_item_ids)
-                    stats.db_rows_deleted += page_db_deleted
+                    await delete_listings_by_source_item_ids(deleted_source_item_ids)
                 else:
                     logger.info(f"No offers need to be deleted on page {page_number}.")
 
-                if page_db_deleted:
-                    logger.info(f"Deleted {page_db_deleted} listing row(s) from database on page {page_number}.")
                 logger.info(f"Finished page {page_number} of {total_pages}.")
                 return page_deleted
 
@@ -295,14 +284,20 @@ async def _cleanup_single_profile(
             logger.info(
                 f"Cleanup finished for account {account_key}. Checked: {stats.total_offers_seen}. "
                 f"Kept: {stats.offers_kept}. Deleted: {stats.offers_deleted}. "
-                f"DB rows deleted: {stats.db_rows_deleted}. Failed deletions: {stats.offers_delete_failed}."
+                f"Failed deletions: {stats.offers_delete_failed}."
             )
-            return stats.as_dict()
+            return {
+                **stats.as_dict(),
+                "account_rows": [_build_account_row(profile, stats)],
+            }
     except Exception as exc:
         stats.profiles_failed += 1
         stats.errors.append(f"{account_key}: {exc}")
         logger.warning(f"Cleanup failed for account {account_key}: {exc}")
-        return stats.as_dict()
+        return {
+            **stats.as_dict(),
+            "account_rows": [_build_account_row(profile, stats)],
+        }
 
 
 async def run_cleanup_manager_async(
@@ -330,6 +325,7 @@ async def run_cleanup_manager_async(
 
     logger.info(f"Cleanup will run for {len(target_profiles)} account(s).")
     aggregate_stats = CleanupStats()
+    account_rows: list[dict[str, Any]] = []
 
     for profile_index, target_profile in enumerate(target_profiles, start=1):
         logger.info(f"Starting account {profile_index} of {len(target_profiles)}: {target_profile.seller_id}.")
@@ -340,46 +336,39 @@ async def run_cleanup_manager_async(
                 delete_all=delete_all,
             )
         except Exception as exc:
-            profile_result = CleanupStats(
+            failed_stats = CleanupStats(
                 profiles_failed=1,
                 errors=[f"{target_profile.seller_id}: {exc}"],
-            ).as_dict()
+            )
+            profile_result = {
+                **failed_stats.as_dict(),
+                "account_rows": [_build_account_row(target_profile, failed_stats)],
+            }
 
         aggregate_stats.profiles_processed += int(profile_result.get("profiles_processed", 0))
         aggregate_stats.profiles_failed += int(profile_result.get("profiles_failed", 0))
-        aggregate_stats.total_offers_seen += int(profile_result.get("total_offers_seen", 0))
-        aggregate_stats.offers_with_parsed_item_id += int(
-            profile_result.get("offers_with_parsed_item_id", 0)
-        )
-        aggregate_stats.offers_marked_for_removal += int(
-            profile_result.get("offers_marked_for_removal", 0)
-        )
-        aggregate_stats.offers_deleted += int(profile_result.get("offers_deleted", 0))
-        aggregate_stats.offers_delete_failed += int(profile_result.get("offers_delete_failed", 0))
-        aggregate_stats.offers_kept += int(profile_result.get("offers_kept", 0))
-        aggregate_stats.offers_skipped_parse_error += int(
-            profile_result.get("offers_skipped_parse_error", 0)
-        )
-        aggregate_stats.offers_skipped_lolz_error += int(
-            profile_result.get("offers_skipped_lolz_error", 0)
-        )
-        aggregate_stats.db_rows_deleted += int(profile_result.get("db_rows_deleted", 0))
+        aggregate_stats.total_offers_seen += int(profile_result.get("checked", 0))
+        aggregate_stats.offers_deleted += int(profile_result.get("deleted", 0))
+        aggregate_stats.offers_delete_failed += int(profile_result.get("failed_deletions", 0))
+        aggregate_stats.offers_kept += int(profile_result.get("kept", 0))
         aggregate_stats.errors.extend(profile_result.get("errors", []))
+        account_rows.extend(profile_result.get("account_rows", []))
 
         logger.info(
             f"Finished account {profile_index} of {len(target_profiles)}. "
-            f"Checked: {aggregate_stats.total_offers_seen}. Deleted: {aggregate_stats.offers_deleted}. "
-            f"DB rows deleted: {aggregate_stats.db_rows_deleted}."
+            f"Checked: {aggregate_stats.total_offers_seen}. Deleted: {aggregate_stats.offers_deleted}."
         )
 
     logger.info(
         f"Cleanup finished. Accounts processed: {aggregate_stats.profiles_processed}. "
         f"Accounts failed: {aggregate_stats.profiles_failed}. Checked: {aggregate_stats.total_offers_seen}. "
         f"Kept: {aggregate_stats.offers_kept}. Deleted: {aggregate_stats.offers_deleted}. "
-        f"DB rows deleted: {aggregate_stats.db_rows_deleted}. "
         f"Failed deletions: {aggregate_stats.offers_delete_failed}."
     )
-    return aggregate_stats.as_dict()
+    return {
+        **aggregate_stats.as_dict(),
+        "account_rows": account_rows,
+    }
 
 
 def run_cleanup_manager(

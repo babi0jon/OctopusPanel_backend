@@ -47,9 +47,6 @@ async def _post_listings_for_profile(
     listings_for_profile: list[G2GListingData],
 ) -> dict[str, Any]:
     posted_count = 0
-    failed_missing_category = 0
-    failed_unknown_category = 0
-    failed_unimplemented_category = 0
     failed_count = 0
     listing_outcomes: list[dict[str, Any]] = []
 
@@ -57,60 +54,9 @@ async def _post_listings_for_profile(
         logger.info("G2G: Started account '%s' for %s listing(s)", profile.seller_id, len(listings_for_profile))
 
         for profile_listing_index, listing in enumerate(listings_for_profile, start=1):
-            category_name = str(listing.marketplace_category)
-            if not category_name:
-                failed_missing_category += 1
-                failed_count += 1
-                logger.warning(
-                    "G2G: Marking row %s as failed because G2G_category is empty",
-                    listing.row_number,
-                )
-                listing_outcomes.append(
-                    build_listing_outcome(
-                        listing,
-                        status=FAILED_STATUS,
-                        reason="missing_g2g_category",
-                    )
-                )
-                continue
-
+            category_name = str(listing.marketplace_category).strip()
             try:
                 poster_class = get_poster_class(category_name)
-            except KeyError:
-                failed_unknown_category += 1
-                failed_count += 1
-                logger.warning(
-                    "G2G: Marking row %s as failed because G2G_category '%s' is unsupported",
-                    listing.row_number,
-                    listing.marketplace_category,
-                )
-                listing_outcomes.append(
-                    build_listing_outcome(
-                        listing,
-                        status=FAILED_STATUS,
-                        reason="unsupported_g2g_category",
-                    )
-                )
-                continue
-
-            if not poster_class.implemented:
-                failed_unimplemented_category += 1
-                failed_count += 1
-                logger.warning(
-                    "G2G: Marking row %s as failed because category '%s' is not implemented yet",
-                    listing.row_number,
-                    category_name,
-                )
-                listing_outcomes.append(
-                    build_listing_outcome(
-                        listing,
-                        status=FAILED_STATUS,
-                        reason="unimplemented_g2g_category",
-                    )
-                )
-                continue
-
-            try:
                 logger.info(
                     "[%s | %s] Started uploading account %s | Category: %s | Price: %s",
                     profile.seller_id,
@@ -165,9 +111,6 @@ async def _post_listings_for_profile(
     )
     return {
         "posted": posted_count,
-        "failed_missing_category": failed_missing_category,
-        "failed_unknown_category": failed_unknown_category,
-        "failed_unimplemented_category": failed_unimplemented_category,
         "failed": failed_count,
         "listing_outcomes": listing_outcomes,
     }
@@ -188,9 +131,6 @@ async def post_listings(
 
     posted_count = 0
     failed_missing_profile = 0
-    failed_missing_category = 0
-    failed_unknown_category = 0
-    failed_unimplemented_category = 0
     failed_count = 0
     profiles_used = 0
     profile_ids: list[str] = []
@@ -243,9 +183,6 @@ async def post_listings(
                 continue
 
             posted_count += int(profile_result["posted"])
-            failed_missing_category += int(profile_result["failed_missing_category"])
-            failed_unknown_category += int(profile_result["failed_unknown_category"])
-            failed_unimplemented_category += int(profile_result["failed_unimplemented_category"])
             failed_count += int(profile_result["failed"])
             profile_outcomes = profile_result.get("listing_outcomes", [])
             if isinstance(profile_outcomes, list):
@@ -254,12 +191,9 @@ async def post_listings(
             profile_ids.append(profile.seller_id)
 
         logger.info(
-            "G2G publishing finished: %s/%s listings uploaded, %s failed without G2G_category, %s failed with unknown G2G_category, %s failed with unimplemented G2G_category, %s failed without configured account, %s failed during posting.",
-            posted_count,
+            "G2G publishing finished: total=%s posted=%s profile_errors=%s posting_errors=%s",
             total_listings,
-            failed_missing_category,
-            failed_unknown_category,
-            failed_unimplemented_category,
+            posted_count,
             failed_missing_profile,
             failed_count,
         )
@@ -269,9 +203,6 @@ async def post_listings(
             "source_file": source_label,
             "total_listings": total_listings,
             "posted_listings": posted_count,
-            "failed_missing_g2g_category": failed_missing_category,
-            "failed_unknown_g2g_category": failed_unknown_category,
-            "failed_unimplemented_g2g_category": failed_unimplemented_category,
             "failed_missing_profile": failed_missing_profile,
             "failed_listings": failed_count,
             "profiles_used": profiles_used,

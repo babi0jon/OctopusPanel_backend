@@ -6,7 +6,6 @@ from app.services.g2g.posters.minecraft.payload import build_minecraft_offer_pay
 
 class MinecraftPoster(BaseG2GPoster):
     category_name = "minecraft"
-    implemented = True
 
     async def create_offer(self) -> str:
         response = await self.session.post(

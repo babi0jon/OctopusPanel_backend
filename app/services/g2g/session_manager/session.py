@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import httpx
-from utils.cookie_helper import read_cookie_entries, write_cookie_entries
+from utils.cookie_helper import build_cookie_map, read_cookie_entries, require_cookie_value, write_cookie_entries
 from utils.logger import get_logger
 
 from .auth_state import G2GAuthSnapshot, extract_g2g_user_id_from_refresh_token, get_g2g_auth_state
@@ -18,6 +18,7 @@ G2G_BASE_URL = "https://sls.g2g.com"
 TOKEN_REFRESH_PATH = "/user/refresh_access"
 ACCESS_TOKEN_REFRESH_SKEW_SEC = 30.0
 DEFAULT_TIMEOUT_SEC = 30.0
+G2G_REQUEST_MIN_INTERVAL_SEC = 5.0
 DEFAULT_HEADERS = {
     "accept": "application/json, text/plain, */*",
     "accept-encoding": "gzip, deflate, br, zstd",
@@ -32,10 +33,24 @@ DEFAULT_HEADERS = {
     "sec-fetch-site": "same-site",
 }
 logger = get_logger(__name__)
+_g2g_request_lock = asyncio.Lock()
+_g2g_last_request_at = 0.0
 
 
 class G2GCookieError(RuntimeError):
     pass
+
+
+async def _throttle_g2g_requests() -> None:
+    global _g2g_last_request_at
+
+    async with _g2g_request_lock:
+        now = time.monotonic()
+        next_allowed_at = _g2g_last_request_at + G2G_REQUEST_MIN_INTERVAL_SEC
+        if next_allowed_at > now:
+            await asyncio.sleep(next_allowed_at - now)
+
+        _g2g_last_request_at = time.monotonic()
 
 
 class G2GSession:
@@ -61,14 +76,6 @@ class G2GSession:
         self.proxy = str(proxy).strip() if proxy is not None else self.profile.proxy_url
         self._http_client = http_client
         self._owns_http_client = http_client is None
-        logger.info(
-            "Initialized G2G session: profile=%s cookie_path=%s proxy=%s base_url=%s timeout_sec=%s",
-            self.profile_name,
-            self.state.cookie_path,
-            self.proxy,
-            self.base_url,
-            self.timeout_sec,
-        )
 
     async def __aenter__(self) -> G2GSession:
         await self.open()
@@ -125,15 +132,13 @@ class G2GSession:
         self._apply_access_token_header(snapshot.access_token)
         request_url = self._build_url(path)
         logger.info(
-            "G2G request: profile=%s method=%s url=%s authorization=%s retry_on_auth_error=%s kwargs=%s",
+            "G2G request profile=%s method=%s url=%s retry=%s",
             self.profile_name,
             method,
             request_url,
-            snapshot.access_token,
             retry_on_auth_error,
-            kwargs,
         )
-        response = await self._ensure_http_client().request(method, request_url, **kwargs)
+        response = await self._send_request(method, request_url, **kwargs)
         logger.info(
             "G2G response: profile=%s method=%s url=%s status_code=%s",
             self.profile_name,
@@ -149,6 +154,10 @@ class G2GSession:
 
         return response
 
+    async def _send_request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        await _throttle_g2g_requests()
+        return await self._ensure_http_client().request(method, url, **kwargs)
+
     async def _ensure_loaded(self) -> None:
         if self.state.loaded:
             return
@@ -158,27 +167,26 @@ class G2GSession:
                 return
 
             cookie_entries = await asyncio.to_thread(_load_cookie_entries, self.state.cookie_path)
-            cookie_map = _build_cookie_map(cookie_entries)
-            refresh_token = _require_cookie_value(cookie_map, "refresh_token")
-            active_device_token = _require_cookie_value(cookie_map, "active_device_token")
-            long_lived_token = _require_cookie_value(cookie_map, "long_lived_token")
-            user_id = extract_g2g_user_id_from_refresh_token(refresh_token, error_cls=G2GCookieError)
-            logger.info(
-                "Loaded G2G cookie file: profile=%s cookie_path=%s proxy=%s cookie_entries=%s cookie_map=%s",
-                self.profile_name,
-                self.state.cookie_path,
-                self.proxy,
-                cookie_entries,
+            cookie_map = build_cookie_map(cookie_entries)
+            refresh_token = require_cookie_value(
                 cookie_map,
+                "refresh_token",
+                error_cls=G2GCookieError,
+                missing_message="G2G cookie file is missing 'refresh_token'",
             )
-            logger.info(
-                "Prepared G2G auth state: profile=%s user_id=%s refresh_token=%s active_device_token=%s long_lived_token=%s",
-                self.profile_name,
-                user_id,
-                refresh_token,
-                active_device_token,
-                long_lived_token,
+            active_device_token = require_cookie_value(
+                cookie_map,
+                "active_device_token",
+                error_cls=G2GCookieError,
+                missing_message="G2G cookie file is missing 'active_device_token'",
             )
+            long_lived_token = require_cookie_value(
+                cookie_map,
+                "long_lived_token",
+                error_cls=G2GCookieError,
+                missing_message="G2G cookie file is missing 'long_lived_token'",
+            )
+            user_id = extract_g2g_user_id_from_refresh_token(refresh_token, error_cls=G2GCookieError)
             self.state.load_cookie_entries(
                 cookie_entries=cookie_entries,
                 user_id=user_id,
@@ -215,13 +223,8 @@ class G2GSession:
             "active_device_token": snapshot.active_device_token,
             "long_lived_token": snapshot.long_lived_token,
         }
-        logger.info(
-            "Refreshing G2G access token: profile=%s url=%s payload=%s",
-            self.profile_name,
-            self._build_url(TOKEN_REFRESH_PATH),
-            refresh_payload,
-        )
-        response = await self._ensure_http_client().post(
+        response = await self._send_request(
+            "POST",
             self._build_url(TOKEN_REFRESH_PATH),
             json=refresh_payload,
         )
@@ -235,12 +238,6 @@ class G2GSession:
         payload = response_payload.get("payload")
         if not isinstance(payload, dict):
             raise G2GCookieError("G2G refresh response is missing payload")
-
-        logger.info(
-            "G2G refresh response payload: profile=%s response_payload=%s",
-            self.profile_name,
-            response_payload,
-        )
 
         access_token = _require_payload_value(payload, "access_token")
         access_token_exp_raw = payload.get("access_token_exp")
@@ -270,11 +267,6 @@ class G2GSession:
         client = self._ensure_http_client()
         if access_token:
             client.headers["authorization"] = access_token
-            logger.info(
-                "Applied G2G authorization header: profile=%s authorization=%s",
-                self.profile_name,
-                access_token,
-            )
         else:
             client.headers.pop("authorization", None)
 
@@ -298,25 +290,6 @@ def _load_cookie_entries(cookie_path: Path) -> list[dict[str, Any]]:
         raise G2GCookieError(f"Failed to read G2G cookie file: {cookie_path}") from exc
     except ValueError as exc:
         raise G2GCookieError(str(exc)) from exc
-
-
-def _build_cookie_map(cookie_entries: list[dict[str, Any]]) -> dict[str, str]:
-    cookie_map: dict[str, str] = {}
-    for entry in cookie_entries:
-        name = str(entry.get("name") or "").strip()
-        value = str(entry.get("value") or "")
-        if name:
-            cookie_map[name] = value
-    return cookie_map
-
-
-def _require_cookie_value(cookie_map: Mapping[str, str], cookie_name: str) -> str:
-    value = str(cookie_map.get(cookie_name) or "").strip()
-    if not value:
-        raise G2GCookieError(f"G2G cookie file is missing '{cookie_name}'")
-    return value
-
-
 def _require_payload_value(payload: Mapping[str, Any], key: str) -> str:
     value = str(payload.get(key) or "").strip()
     if not value:

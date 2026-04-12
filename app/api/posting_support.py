@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi.responses import JSONResponse
 
 from app.schemas.posting import (
+    PostingValidationAccountRowOut,
     PostingValidationIssueOut,
     PostingValidationItemOut,
     PostingValidationResponse,
@@ -40,6 +41,16 @@ def build_validation_response(validation: PostingValidationResult) -> PostingVal
                 ],
             )
             for item in validation.items
+        ],
+        account_rows=[
+            PostingValidationAccountRowOut(
+                username=row.username,
+                profile_id=row.profile_id,
+                total_listings=row.total_listings,
+                ready_listings=row.ready_listings,
+                invalid_listings=row.invalid_listings,
+            )
+            for row in validation.account_rows
         ],
     )
 

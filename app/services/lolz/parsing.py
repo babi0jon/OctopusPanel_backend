@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -135,6 +136,7 @@ def _parse_rows_with_detected_scrapers(
     client: LolzClient,
     logger: logging.Logger,
     max_accounts_per_link: int | None,
+    on_item_accepted: Callable[[str, ParseRow], None] | None = None,
 ) -> tuple[list[ParseRow], list[str]]:
     rows: list[ParseRow] = []
     new_item_ids: list[str] = []
@@ -145,6 +147,7 @@ def _parse_rows_with_detected_scrapers(
             url=url,
             markup=markup,
             existing_item_ids=existing_item_ids,
+            on_item_accepted=on_item_accepted,
             collect_rows=True,
             max_accounts_per_link=max_accounts_per_link,
         )
@@ -160,6 +163,7 @@ def parse_rows_once(
     client: LolzClient | None = None,
     logger: logging.Logger | None = None,
     max_accounts_per_link: int | None = None,
+    on_item_accepted: Callable[[str, ParseRow], None] | None = None,
 ) -> ParseResult:
     """Parse listing rows from a links file in one pass."""
 
@@ -170,6 +174,7 @@ def parse_rows_once(
         client=client,
         logger=logger,
         max_accounts_per_link=max_accounts_per_link,
+        on_item_accepted=on_item_accepted,
     )
 
 
@@ -180,6 +185,7 @@ def parse_rows_from_links(
     client: LolzClient | None = None,
     logger: logging.Logger | None = None,
     max_accounts_per_link: int | None = None,
+    on_item_accepted: Callable[[str, ParseRow], None] | None = None,
 ) -> ParseResult:
     """Parse listing rows from in-memory links in one pass."""
 
@@ -189,5 +195,6 @@ def parse_rows_from_links(
         client=_resolve_client(token=token, client=client),
         logger=_resolve_logger(logger),
         max_accounts_per_link=_validate_max_accounts_per_link(max_accounts_per_link),
+        on_item_accepted=on_item_accepted,
     )
     return {"rows": rows, "new_item_ids": new_item_ids}

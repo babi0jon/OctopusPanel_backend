@@ -22,12 +22,67 @@ LOLZ_CATEGORY_SEARCH_MIN_INTERVAL_SEC = 3.0
 QueryParams = dict[str, Any]
 
 
+class _LolzModuleRateLimiter:
+    def __init__(
+        self,
+        *,
+        global_request_min_interval_sec: float,
+        category_search_min_interval_sec: float,
+    ) -> None:
+        self.global_request_min_interval_sec = global_request_min_interval_sec
+        self.category_search_min_interval_sec = category_search_min_interval_sec
+        self._lock = Lock()
+        self._next_any_request_at = 0.0
+        self._next_search_request_at = 0.0
+
+    def _seconds_until_any_request_locked(self, now: float) -> float:
+        return max(0.0, self._next_any_request_at - now)
+
+    def _seconds_until_search_request_locked(self, now: float) -> float:
+        return max(0.0, max(self._next_any_request_at, self._next_search_request_at) - now)
+
+    def seconds_until_any_request(self) -> float:
+        with self._lock:
+            return self._seconds_until_any_request_locked(time.monotonic())
+
+    def seconds_until_search_request(self) -> float:
+        with self._lock:
+            return self._seconds_until_search_request_locked(time.monotonic())
+
+    def reserve_delay(self, *, is_category_search: bool) -> float:
+        with self._lock:
+            now = time.monotonic()
+            request_started_at = max(now, self._next_any_request_at)
+            if is_category_search:
+                request_started_at = max(request_started_at, self._next_search_request_at)
+
+            self._next_any_request_at = (
+                request_started_at + self.global_request_min_interval_sec
+            )
+            if is_category_search:
+                self._next_search_request_at = (
+                    request_started_at + self.category_search_min_interval_sec
+                )
+
+            return max(0.0, request_started_at - now)
+
+
+_LOLZ_MODULE_RATE_LIMITER = _LolzModuleRateLimiter(
+    global_request_min_interval_sec=LOLZ_GLOBAL_REQUEST_MIN_INTERVAL_SEC,
+    category_search_min_interval_sec=LOLZ_CATEGORY_SEARCH_MIN_INTERVAL_SEC,
+)
+
+
 class LolzClientError(RuntimeError):
     """Base error for Lolz API client failures."""
 
 
 class LolzAuthorizationError(LolzClientError):
     """Raised when API token is missing or unauthorized."""
+
+
+class LolzMissingLotError(LolzClientError):
+    """Raised when a LOLZ lot no longer exists."""
 
 
 class LolzRequestError(LolzClientError):
@@ -90,9 +145,6 @@ class LolzClient:
 
         self.api_key = normalized_key
         self.timeout = timeout
-        self._throttle_lock = Lock()
-        self._last_any_request_at = 0.0
-        self._last_search_request_at = 0.0
         logger.info(
             "Initialized LOLZ client: base_urls=%s timeout=%s",
             self.base_urls,
@@ -122,24 +174,23 @@ class LolzClient:
         headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
+    @staticmethod
+    def _is_item_details_path(path: str) -> bool:
+        normalized_path = str(path).strip()
+        return normalized_path.startswith("/") and normalized_path[1:].isdigit()
+
+    def seconds_until_any_request(self) -> float:
+        return _LOLZ_MODULE_RATE_LIMITER.seconds_until_any_request()
+
+    def seconds_until_search_request(self) -> float:
+        return _LOLZ_MODULE_RATE_LIMITER.seconds_until_search_request()
+
     def _throttle_before_request(self, is_category_search: bool) -> None:
-        with self._throttle_lock:
-            now = time.monotonic()
-            next_allowed_at = self._last_any_request_at + self.global_request_min_interval_sec
-
-            if is_category_search:
-                search_allowed_at = (
-                    self._last_search_request_at + self.category_search_min_interval_sec
-                )
-                next_allowed_at = max(next_allowed_at, search_allowed_at)
-
-            if next_allowed_at > now:
-                time.sleep(next_allowed_at - now)
-
-            request_started_at = time.monotonic()
-            self._last_any_request_at = request_started_at
-            if is_category_search:
-                self._last_search_request_at = request_started_at
+        delay = _LOLZ_MODULE_RATE_LIMITER.reserve_delay(
+            is_category_search=is_category_search,
+        )
+        if delay > 0.0:
+            time.sleep(delay)
 
     def _request_text(
         self,
@@ -183,8 +234,8 @@ class LolzClient:
                     return payload
             except HTTPError as exc:
                 code = exc.code
-                if code in (401, 403):
-                    body = exc.read().decode("utf-8", errors="ignore")
+                body = exc.read().decode("utf-8", errors="ignore")
+                if code == 401:
                     logger.warning(
                         "LOLZ authorization failed: url=%s status=%s body_length=%s",
                         url,
@@ -192,8 +243,16 @@ class LolzClient:
                         len(body),
                     )
                     raise LolzAuthorizationError(f"Authorization failed ({code})") from exc
+                if code == 403 and self._is_item_details_path(path):
+                    logger.info(
+                        "LOLZ lot not found: url=%s item_id=%s status=%s body_length=%s",
+                        url,
+                        path[1:],
+                        code,
+                        len(body),
+                    )
+                    raise LolzMissingLotError(f"LOLZ lot not found: {path[1:]}") from exc
 
-                body = exc.read().decode("utf-8", errors="ignore")
                 logger.warning(
                     "LOLZ HTTP error: url=%s status=%s body_length=%s",
                     url,

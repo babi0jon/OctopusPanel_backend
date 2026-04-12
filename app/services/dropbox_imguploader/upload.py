@@ -16,6 +16,10 @@ from app.services.dropbox_imguploader.main import (
     IMAGES_DIR,
     get_settings_access_token,
 )
+from utils.logger import get_logger
+
+
+logger = get_logger(__name__)
 
 
 def ensure_folder(access_token: str, folder_path: str) -> None:
@@ -41,7 +45,7 @@ def upload_file(access_token: str, dropbox_path: str, content: bytes) -> None:
             "Dropbox-API-Arg": json.dumps(
                 {
                     "path": dropbox_path,
-                    "mode": "add",
+                    "mode": "overwrite",
                     "autorename": False,
                     "mute": True,
                 }
@@ -51,7 +55,8 @@ def upload_file(access_token: str, dropbox_path: str, content: bytes) -> None:
         data=content,
         timeout=60,
     )
-    if response.ok or response.status_code == 409:
+    if response.ok:
+        logger.info("Dropbox upload ok: %s", dropbox_path)
         return
     raise RuntimeError(f"Dropbox upload error {response.status_code}: {response.text}")
 
@@ -67,7 +72,9 @@ def get_or_create_link(access_token: str, dropbox_path: str) -> str:
         timeout=30,
     )
     if response.ok:
-        return response.json()["url"]
+        url = response.json()["url"]
+        logger.info("Dropbox link created: %s", dropbox_path)
+        return url
     if response.status_code != 409:
         raise RuntimeError(f"Dropbox create link error {response.status_code}: {response.text}")
 
@@ -83,9 +90,19 @@ def get_or_create_link(access_token: str, dropbox_path: str) -> str:
     if not response.ok:
         raise RuntimeError(f"Dropbox list links error {response.status_code}: {response.text}")
     links = response.json().get("links", [])
-    if not links:
-        raise RuntimeError(f"No Dropbox shared link found for {dropbox_path}")
-    return links[0]["url"]
+    target_path = dropbox_path.lower()
+    for link in links:
+        if not isinstance(link, dict):
+            continue
+        if link.get(".tag") != "file":
+            continue
+        if link.get("path_lower") != target_path:
+            continue
+        url = link.get("url")
+        if isinstance(url, str) and url.strip():
+            logger.info("Dropbox link reused: %s", dropbox_path)
+            return url
+    raise RuntimeError(f"No exact Dropbox shared link found for {dropbox_path}")
 
 
 def to_direct_url(shared_url: str) -> str:

@@ -11,7 +11,6 @@ from app.paths import DROPBOX_IMAGES_DIR, WORK_INPUT_DIR, ensure_runtime_directo
 
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "config.json"
-LOCAL_CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "config.local.json"
 ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 RESTART_REQUIRED_FIELDS = frozenset()
 PUBLIC_CONFIG_FIELDS = frozenset({"lolz_api_token", "telegram_bot_token", "telegram_user_id"})
@@ -152,17 +151,7 @@ def _load_json_file(path: Path) -> dict[str, object]:
 
 def load_raw_config() -> dict[str, object]:
     merged = _default_config_data()
-
-    base_data = _normalize_config_data(_load_json_file(CONFIG_PATH))
-    merged.update(base_data)
-
-    local_data = _load_json_file(LOCAL_CONFIG_PATH)
-    local_keys = set(_default_config_data())
-    normalized_local = _normalize_config_data(local_data)
-    for key in local_keys:
-        if key in local_data:
-            merged[key] = normalized_local[key]
-
+    merged.update(_normalize_config_data(_load_json_file(CONFIG_PATH)))
     return merged
 
 
@@ -205,8 +194,7 @@ def save_settings(**updates: object | None) -> AppSettings:
         normalized[key] = value
 
     normalized = _normalize_config_data(normalized)
-    LOCAL_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    LOCAL_CONFIG_PATH.write_text(
+    CONFIG_PATH.write_text(
         json.dumps(normalized, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )

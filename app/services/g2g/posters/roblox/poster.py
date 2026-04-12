@@ -6,7 +6,6 @@ from app.services.g2g.posters.roblox.payload import build_roblox_offer_payload
 
 class RobloxPoster(BaseG2GPoster):
     category_name = "roblox"
-    implemented = True
 
     async def create_offer(self) -> str:
         response = await self.session.post(

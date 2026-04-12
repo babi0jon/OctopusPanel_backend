@@ -9,6 +9,7 @@ from app.services.shared_profiles import (
     get_default_profile_info_path as get_shared_profile_info_path,
     load_profiles,
     upsert_profile,
+    write_profiles,
 )
 from utils.cookie_helper import resolve_g2g_cookie_path
 
@@ -92,3 +93,43 @@ def upsert_profile_info(
         ),
         path=path,
     )
+
+
+def update_profile_proxy(
+    seller_id: str,
+    *,
+    proxy_raw: str,
+    path: Path | None = None,
+) -> G2GProfileInfo:
+    target_path = path or get_default_profile_info_path()
+    normalized_seller_id = str(seller_id or "").strip()
+    updated_proxy = "" if proxy_raw is None else str(proxy_raw)
+
+    rows = load_profiles(path=target_path)
+    updated_rows: list[SharedProfileRow] = []
+    updated_profile: G2GProfileInfo | None = None
+
+    for row in rows:
+        if row.g2g_id != normalized_seller_id:
+            updated_rows.append(row)
+            continue
+
+        updated_row = SharedProfileRow(
+            username=row.username,
+            g2g_id=row.g2g_id,
+            proxy=updated_proxy,
+            status=row.status,
+        )
+        updated_rows.append(updated_row)
+        updated_profile = G2GProfileInfo(
+            seller_id=updated_row.g2g_id,
+            proxy_raw=updated_row.proxy,
+            username=updated_row.username,
+            status=updated_row.status,
+        )
+
+    if updated_profile is None:
+        raise KeyError(f"G2G profile '{normalized_seller_id}' is not configured in data/profile-info.txt")
+
+    write_profiles(updated_rows, path=target_path)
+    return updated_profile

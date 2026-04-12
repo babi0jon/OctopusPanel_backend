@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import logging
+from collections import deque
 from collections.abc import Callable, Iterator
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
 
 from app.services.listingbuilder import build_description, build_marketplace_price, build_title
 from app.services.listingbuilder.utils import _to_float
-from app.services.lolz.client import LolzClient, LolzConfigurationError, QueryParams
+from app.services.lolz.client import (
+    LolzClient,
+    LolzConfigurationError,
+    LolzMissingLotError,
+    QueryParams,
+)
 
 
 class LolzSchemaError(RuntimeError):
@@ -123,7 +129,15 @@ class BaseScraper:
         if self._should_skip_item(item_id, item):
             return "skipped"
 
-        row = self._build_listing_row(item_id=item_id, item=item, markup=markup)
+        try:
+            row = self._build_listing_row(item_id=item_id, item=item, markup=markup)
+        except LolzMissingLotError:
+            self.logger.info(
+                "Skipping missing LOLZ lot: item_id=%s category=%s",
+                item_id,
+                self.builder_category or self.log_label,
+            )
+            return "skipped"
 
         existing_item_ids.add(item_id)
         new_item_ids.append(item_id)
@@ -173,6 +187,20 @@ class BaseScraper:
         limit_reached = max_new_accounts is not None and accepted_count >= max_new_accounts
         return accepted_count, duplicate_count, skipped_count, limit_reached
 
+    def _fetch_page_items(self, params: QueryParams, page: int) -> tuple[list[Any], bool]:
+        if not self.search_path:
+            raise LolzConfigurationError("search_path is required for scraper")
+
+        data = self.client.get_market_page(path=self.search_path, params=params, page=page)
+        return self._validate_page_payload(data, page)
+
+    def _should_fetch_next_page(self, *, pending_items: deque[Any], has_next_page: bool) -> bool:
+        if not has_next_page:
+            return False
+        if not pending_items:
+            return True
+        return self.client.seconds_until_search_request() <= self.client.seconds_until_any_request()
+
     def _parse_link(
         self,
         index: int,
@@ -194,50 +222,56 @@ class BaseScraper:
         duplicates_for_link = 0
         skipped_for_link = 0
         stop_reason = "source_exhausted"
+        next_page = 1
+        has_next_page = True
+        pending_items: deque[Any] = deque()
 
-        for page, items, has_next in self._iter_pages(params):
-            self.logger.info(f"[{index}/{links_total}] Page {page}: fetched {len(items)} items")
-            total_items_for_link += len(items)
-
-            remaining_accounts_for_link = None
+        while pending_items or has_next_page:
             if max_accounts_per_link is not None:
                 remaining_accounts_for_link = max_accounts_per_link - total_accepted_for_link
                 if remaining_accounts_for_link <= 0:
                     stop_reason = f"max_accounts_per_link_reached({max_accounts_per_link})"
                     break
 
-            accepted_count, duplicate_count, skipped_count, limit_reached = self._consume_page_items(
-                items=items,
+            if self._should_fetch_next_page(pending_items=pending_items, has_next_page=has_next_page):
+                page = next_page
+                items, has_next_page = self._fetch_page_items(params=params, page=page)
+                next_page += 1
+                pending_items.extend(items)
+                total_items_for_link += len(items)
+                self.logger.info(f"[{index}/{links_total}] Page {page}: fetched {len(items)} items")
+
+                if on_page_fetched is not None:
+                    on_page_fetched(
+                        {
+                            "link_index": index,
+                            "links_total": links_total,
+                            "url": url,
+                            "page": page,
+                            "fetched": len(items),
+                            "accepted_total": total_accepted_for_link,
+                            "has_next": has_next_page,
+                            "limit_reached": False,
+                        }
+                    )
+                continue
+
+            item_status = self._consume_item(
+                item=pending_items.popleft(),
                 markup=markup,
                 existing_item_ids=existing_item_ids,
                 new_item_ids=new_item_ids,
                 rows=rows,
                 on_item_accepted=on_item_accepted,
-                max_new_accounts=remaining_accounts_for_link,
             )
-            total_accepted_for_link += accepted_count
-            duplicates_for_link += duplicate_count
-            skipped_for_link += skipped_count
-
-            if limit_reached:
-                stop_reason = f"max_accounts_per_link_reached({max_accounts_per_link})"
-
-            if on_page_fetched is not None:
-                on_page_fetched(
-                    {
-                        "link_index": index,
-                        "links_total": links_total,
-                        "url": url,
-                        "page": page,
-                        "fetched": len(items),
-                        "accepted_total": total_accepted_for_link,
-                        "has_next": has_next,
-                        "limit_reached": limit_reached,
-                    }
-                )
-
-            if limit_reached:
-                break
+            if item_status == "duplicate":
+                duplicates_for_link += 1
+                continue
+            if item_status == "skipped":
+                skipped_for_link += 1
+                continue
+            if item_status == "accepted":
+                total_accepted_for_link += 1
 
         self.logger.info(
             f"[{index}/{links_total}] Completed: fetched {total_items_for_link}, "
@@ -281,13 +315,9 @@ class BaseScraper:
         return items, has_next
 
     def _iter_pages(self, params: QueryParams) -> Iterator[tuple[int, list[Any], bool]]:
-        if not self.search_path:
-            raise LolzConfigurationError("search_path is required for scraper")
-
         page = 1
         while True:
-            data = self.client.get_market_page(path=self.search_path, params=params, page=page)
-            items, has_next = self._validate_page_payload(data, page)
+            items, has_next = self._fetch_page_items(params=params, page=page)
             yield page, items, has_next
 
             if not has_next:

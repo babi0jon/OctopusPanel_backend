@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
+
 from app.services.g2g.session_manager.profile_info import G2GProfileInfo
 from app.services.g2g.session_manager.session import G2GSession
 from app.services.g2g.types import G2GListingData
 
 
-class BaseG2GPoster:
+class BaseG2GPoster(ABC):
     category_name = ""
-    implemented = False
 
     def __init__(
         self,
@@ -20,7 +21,6 @@ class BaseG2GPoster:
         self.profile = profile
         self.listing = listing
 
+    @abstractmethod
     async def create_offer(self) -> str:
-        raise NotImplementedError(
-            f"Category '{self.category_name}' is not implemented for G2G posting"
-        )
+        pass

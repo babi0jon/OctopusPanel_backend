@@ -46,7 +46,9 @@ async def start_parse(
     db: AsyncSession = Depends(get_db_session),
 ) -> JobEnqueuedResponse:
     """Enqueue a LOLZ parse job using enabled parse sources from persistent storage."""
-    enabled_source_count = await count_enabled_parse_sources()
+    enabled_source_count = await count_enabled_parse_sources(
+        selected_categories=request.selected_categories,
+    )
     if enabled_source_count < 1:
         raise HTTPException(status_code=400, detail="No enabled parse sources configured")
 
@@ -59,6 +61,7 @@ async def start_parse(
     job = await arq_pool.enqueue_job(
         "run_lolz_parse",
         max_accounts_per_link=request.max_accounts_per_link,
+        selected_categories=request.selected_categories,
     )
     if job is None:
         raise HTTPException(status_code=500, detail="Failed to enqueue LOLZ parse job")

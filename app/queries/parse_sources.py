@@ -151,21 +151,30 @@ async def import_parse_sources_rows(rows: Iterable[ParseSourceImportRow]) -> int
         return len(normalized_rows)
 
 
-async def load_enabled_parse_sources_snapshot() -> list[ParseSourceSnapshot]:
+async def load_enabled_parse_sources_snapshot(
+    *,
+    selected_categories: list[str] | None = None,
+) -> list[ParseSourceSnapshot]:
     async with async_session_maker() as session:
-        rows = (
-            await session.execute(
-                select(ParseSource.link, ParseSource.markup)
-                .where(ParseSource.enabled.is_(True))
-                .order_by(ParseSource.link.asc())
-            )
-        ).all()
+        statement = (
+            select(ParseSource.link, ParseSource.markup)
+            .where(ParseSource.enabled.is_(True))
+            .order_by(ParseSource.link.asc())
+        )
+        if selected_categories is not None:
+            statement = statement.where(ParseSource.platform.in_(selected_categories))
+        rows = (await session.execute(statement)).all()
         return [ParseSourceSnapshot(link=str(link), markup=float(markup)) for link, markup in rows]
 
 
-async def count_enabled_parse_sources() -> int:
+async def count_enabled_parse_sources(
+    *,
+    selected_categories: list[str] | None = None,
+) -> int:
     async with async_session_maker() as session:
         statement = select(func.count()).select_from(ParseSource).where(ParseSource.enabled.is_(True))
+        if selected_categories is not None:
+            statement = statement.where(ParseSource.platform.in_(selected_categories))
         return int((await session.execute(statement)).scalar_one())
 
 

@@ -172,7 +172,7 @@ There is no top-level `marketplace` field on listing responses.
 
 - removes dead offers on G2G
 - deletes matching DB listings by `source_item_id`
-- job result includes `db_rows_deleted`
+- job result returns only the compact cleanup summary counters
 
 ## Jobs
 

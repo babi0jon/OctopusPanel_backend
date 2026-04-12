@@ -17,9 +17,6 @@ POSTER_BY_CATEGORY: dict[str, type[BaseG2GPoster]] = {
 }
 
 KNOWN_CATEGORIES = frozenset(POSTER_BY_CATEGORY.keys())
-IMPLEMENTED_API_CATEGORIES = frozenset(
-    category for category, poster_class in POSTER_BY_CATEGORY.items() if poster_class.implemented
-)
 
 
 def get_poster_class(category_name: str) -> type[BaseG2GPoster]:

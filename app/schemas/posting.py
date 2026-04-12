@@ -48,6 +48,14 @@ class PostingValidationItemOut(BaseModel):
     issues: list[PostingValidationIssueOut] = Field(default_factory=list)
 
 
+class PostingValidationAccountRowOut(BaseModel):
+    username: str
+    profile_id: str
+    total_listings: int
+    ready_listings: int
+    invalid_listings: int
+
+
 class PostingValidationSummaryOut(BaseModel):
     total_listings: int
     eligible_listings: int
@@ -62,6 +70,7 @@ class PostingValidationResponse(BaseModel):
     message: str
     summary: PostingValidationSummaryOut
     items: list[PostingValidationItemOut]
+    account_rows: list[PostingValidationAccountRowOut]
 
 
 class PostingOutcomeOut(BaseModel):

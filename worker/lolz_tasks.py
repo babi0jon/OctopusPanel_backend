@@ -6,11 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from app.config import AppSettings, get_settings
-from app.models import JobStatus, ListingStatus
+from app.models import JobStatus
 from app.paths import DROPBOX_IMAGES_DIR
 from app.queries.listings import (
     count_listings_for_parse_run,
-    get_listing_statuses_by_source_item_ids,
     persist_parse_results,
 )
 from app.queries.parse_sources import load_enabled_parse_sources_snapshot
@@ -28,33 +27,6 @@ FORTNITE_CATEGORY = "fortnite"
 IMAGES_DIR = Path(DROPBOX_IMAGES_DIR)
 
 
-def _fortnite_ids(rows: list[dict[str, Any]]) -> list[str]:
-    item_ids: list[str] = []
-    seen: set[str] = set()
-
-    for row in rows:
-        category = row.get("marketplace_category")
-        if category != FORTNITE_CATEGORY:
-            continue
-
-        item_id = row.get("source_item_id")
-        if item_id is None or item_id == "":
-            continue
-
-        item_id_value = str(item_id)
-        if item_id_value in seen:
-            continue
-
-        seen.add(item_id_value)
-        item_ids.append(item_id_value)
-
-    return item_ids
-
-
-def _is_posted(status: ListingStatus | str | None) -> bool:
-    return status == ListingStatus.posted or status == ListingStatus.posted.value
-
-
 def _can_upload(settings: AppSettings) -> bool:
     return all(
         (
@@ -65,30 +37,26 @@ def _can_upload(settings: AppSettings) -> bool:
     )
 
 
-def _upload_images(item_ids: list[str], *, settings: AppSettings) -> tuple[int, int]:
-    uploaded = 0
-    failed = 0
-    client = LolzClient(api_key=settings.lolz_api_token)
+def _upload_fortnite_item_images(
+    item_id: str,
+    row: dict[str, Any],
+    *,
+    client: LolzClient,
+    settings: AppSettings,
+) -> bool:
+    if row.get("marketplace_category") != FORTNITE_CATEGORY:
+        return False
 
-    IMAGES_DIR.mkdir(parents=True, exist_ok=True)
-    for item_id in item_ids:
-        output_path = IMAGES_DIR / f"{item_id}.json"
-        if output_path.exists():
-            continue
+    output_path = IMAGES_DIR / f"{item_id}.json"
+    if output_path.exists():
+        logger.info("Fortnite Dropbox images already exist: %s", item_id)
+        return False
 
-        try:
-            images = _load_item_images(item_id, client=client)
-            save_fortnite_images(item_id, images, settings=settings)
-            uploaded += 1
-        except Exception as exc:
-            failed += 1
-            logger.warning(
-                "Skipping Dropbox image map for Fortnite item %s due to upload failure: %s",
-                item_id,
-                exc,
-            )
-
-    return uploaded, failed
+    logger.info("Uploading Fortnite Dropbox images: %s", item_id)
+    images = _load_item_images(item_id, client=client)
+    save_fortnite_images(item_id, images, settings=settings)
+    logger.info("Uploaded Fortnite Dropbox images: %s", item_id)
+    return True
 
 
 def _load_item_images(item_id: str, *, client: LolzClient) -> dict[str, bytes]:
@@ -118,11 +86,16 @@ async def run_lolz_parse(
     ctx: dict[str, Any],
     *,
     max_accounts_per_link: int,
+    selected_categories: list[str] | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     job_id = str(ctx.get("job_id") or "")
     parse_run_id: int | None = None
     job_context_token = set_job_id(job_id)
+    upload_stats = {
+        "candidates": 0,
+        "uploaded": 0,
+    }
 
     try:
         logger.info(
@@ -137,7 +110,9 @@ async def run_lolz_parse(
         if job_id:
             await set_job_status(job_id=job_id, job_type="lolz_parse", status=JobStatus.in_progress)
 
-        parse_sources = await load_enabled_parse_sources_snapshot()
+        parse_sources = await load_enabled_parse_sources_snapshot(
+            selected_categories=selected_categories,
+        )
         if not parse_sources:
             raise ValueError("No enabled parse sources configured")
         links_file_content = "\n".join(
@@ -146,12 +121,34 @@ async def run_lolz_parse(
         )
         parse_run_id = await create_parse_run(links_file_content=links_file_content)
 
+        lolz_client = LolzClient(api_key=settings.lolz_api_token)
+
+        on_item_accepted = None
+        if _can_upload(settings):
+            def on_item_accepted(item_id: str, row: dict[str, Any]) -> None:
+                if row.get("marketplace_category") != FORTNITE_CATEGORY:
+                    return
+                upload_stats["candidates"] += 1
+                if _upload_fortnite_item_images(
+                    item_id,
+                    row,
+                    client=lolz_client,
+                    settings=settings,
+                ):
+                    upload_stats["uploaded"] += 1
+        else:
+            logger.warning(
+                "Skipping Fortnite Dropbox image upload because Dropbox settings are incomplete"
+            )
+
         parse_result = await asyncio.to_thread(
             parse_rows_from_links,
             links_with_markup=[(source.link, source.markup) for source in parse_sources],
             token=settings.lolz_api_token,
+            client=lolz_client,
             existing_item_ids=set(),
             max_accounts_per_link=max_accounts_per_link,
+            on_item_accepted=on_item_accepted,
         )
         rows = list(parse_result["rows"])
 
@@ -165,30 +162,6 @@ async def run_lolz_parse(
                 f"Parse run {parse_run_id} produced {len(rows)} row(s) but no listings were persisted"
             )
 
-        fortnite_ids = _fortnite_ids(rows)
-        listing_statuses = await get_listing_statuses_by_source_item_ids(
-            source_item_ids=set(fortnite_ids)
-        )
-        upload_ids = [
-            item_id
-            for item_id in fortnite_ids
-            if not _is_posted(listing_statuses.get(item_id))
-        ]
-
-        uploaded = 0
-        upload_failed = 0
-        if upload_ids:
-            if _can_upload(settings):
-                uploaded, upload_failed = await asyncio.to_thread(
-                    _upload_images,
-                    upload_ids,
-                    settings=settings,
-                )
-            else:
-                logger.warning(
-                    "Skipping Fortnite Dropbox image upload because Dropbox settings are incomplete"
-                )
-
         await finish_parse_run(
             parse_run_id=parse_run_id,
             total_items=len(rows),
@@ -200,9 +173,9 @@ async def run_lolz_parse(
             "new_items": created_count,
             "updated_items": updated_count,
             "rows": len(rows),
-            "fortnite_dropbox_candidates": len(upload_ids),
-            "fortnite_dropbox_uploaded": uploaded,
-            "fortnite_dropbox_failed": upload_failed,
+            "fortnite_dropbox_candidates": upload_stats["candidates"],
+            "fortnite_dropbox_uploaded": upload_stats["uploaded"],
+            "fortnite_dropbox_failed": upload_stats["candidates"] - upload_stats["uploaded"],
         }
         if job_id:
             await set_job_status(

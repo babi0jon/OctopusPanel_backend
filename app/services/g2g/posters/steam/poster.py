@@ -6,7 +6,6 @@ from app.services.g2g.posters.steam.payload import build_steam_offer_payload
 
 class SteamPoster(BaseG2GPoster):
     category_name = "steam"
-    implemented = True
 
     async def create_offer(self) -> str:
         response = await self.session.post(
